@@ -53,7 +53,7 @@ def _lfm_image(images, size: str = "extralarge") -> str:
 def lfm_get(method: str, params: dict) -> dict:
     if not LFM_API_KEY:
         return {"error": "sin LASTFM_API_KEY"}
-    base = "https://ws.audioscrobbler.com/2.0/"
+    base = os.environ.get("LASTFM_API_URL", "http://192.168.1.133:8770/2.0/")
     params = {**params, "method": method, "api_key": LFM_API_KEY, "format": "json"}
     url = base + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": _UA})

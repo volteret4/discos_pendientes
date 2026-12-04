@@ -698,7 +698,7 @@ body.has-playlist-bar { padding-bottom: 90px; }
 </style>
 </head>
 <body>
-<h1>Discos Pendientes — REPEAT-ONE</h1>
+<h1>Discos Pendientes — tumtumpa</h1>
 <div class="tabs">
     <button class="tab-btn active" data-tab="pendientes" onclick="switchTab('pendientes')">Pendientes</button>
     <button class="tab-btn" data-tab="catalogo" onclick="switchTab('catalogo')">Catálogo</button>

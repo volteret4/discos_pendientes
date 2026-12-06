@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import listens
+import mix
 import navidrome_client
 import qbittorrent_client
 import server
@@ -129,6 +130,19 @@ def unheard_db(patched_db, monkeypatch, tmp_path):
         {"id": "s2", "albumId": "a5", "title": "z1", "album": "Suelta", "artist": "Oído"},
         {"id": "s3", "albumId": "a5", "title": "z2", "album": "Suelta", "artist": "Oído"},
     ])
+    mpath = tmp_path / "mixxx_library.db"
+    conn = sqlite3.connect(mpath)
+    conn.executescript(
+        """
+        CREATE TABLE songs (id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT);
+        INSERT INTO songs VALUES (1, 't1', 'Nadie', 'Nuevo (Deluxe)'), (2, 't2', 'Nadie', 'Nuevo (Deluxe)');
+        INSERT INTO songs VALUES (3, 't3', 'Otro', 'Virgen');
+        """
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(mix, "MIXXX_DB", str(mpath))
+    monkeypatch.setattr(server, "_unheard_cache", {"key": None, "items": None})
     sync.sync_library()
     sync.sync_torrents()
     return patched_db
@@ -189,3 +203,27 @@ def test_failed_torrent_sync_keeps_previous_data(unheard_db, monkeypatch):
     conn = unheard_db.get_conn()
     assert conn.execute("SELECT COUNT(*) FROM torrent_albums").fetchone()[0] == 4
     conn.close()
+
+
+def test_unheard_mix_filter(client):
+    # "Nuevo" casa con "Nuevo (Deluxe)" por subcadena, como el icono M;
+    # "Virgen" está en Mix pero de otro artista.
+    assert _albums(client, mix="yes") == ["Nuevo"]
+    assert sorted(_albums(client, mix="no")) == ["Compartido", "Virgen"]
+    assert _albums(client, mix="no", source="only_navidrome") == ["Virgen"]
+    item = client.get("/api/unheard", query_string={"mix": "yes"}).get_json()["items"][0]
+    assert item["mix"] == 2
+    assert _albums(client, sort="mix", dir="desc")[0] == "Nuevo"
+
+
+def test_unheard_without_mix_db(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(mix, "MIXXX_DB", str(tmp_path / "no_existe.db"))
+    items = client.get("/api/unheard").get_json()["items"]
+    assert {i["mix"] for i in items} == {None}
+    assert _albums(client, mix="yes") == []
+
+
+def test_mix_counter_matches_ya_lo_tengo_rules():
+    counter = mix.MixCounter({"the beatles": {"abbey road remastered": 3}, "be": {"abbey road": 1}})
+    assert counter.count("Beatles", "Abbey Road") == 3  # "be" no: menos de 3 letras
+    assert counter.count("Beatles", "Help") == 0

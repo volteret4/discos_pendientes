@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request, render_template_string
 
+import mix
 import navidrome_client
 import staleness
 import sync
@@ -553,10 +554,30 @@ UNHEARD_SORT_KEYS = {
     "year": lambda it: it["year"],
     "genre": lambda it: (it["genre"] or "").casefold() or None,
     "song_count": lambda it: it["song_count"],
+    "mix": lambda it: it["mix"],
 }
+UNHEARD_MIX = {"yes": lambda n: bool(n), "no": lambda n: not n}
+_unheard_cache = {"key": None, "items": None}
+_unheard_lock = threading.Lock()
 
 
 def _unheard_albums() -> list[dict]:
+    """_compute_unheard_albums() cacheado hasta que cambie algún sync o
+    library.db de Mix: el cruce con Mix por subcadena tarda ~1 s."""
+    conn = get_conn()
+    key = (
+        conn.execute("SELECT MAX(synced_at) FROM library_albums").fetchone()[0],
+        conn.execute("SELECT MAX(synced_at) FROM torrent_albums").fetchone()[0],
+        mix.mtime(),
+    )
+    conn.close()
+    with _unheard_lock:
+        if _unheard_cache["key"] != key:
+            _unheard_cache.update(key=key, items=_compute_unheard_albums())
+        return [dict(it, sources=set(it["sources"])) for it in _unheard_cache["items"]]
+
+
+def _compute_unheard_albums() -> list[dict]:
     """Discos de Navidrome y de la carpeta de qBittorrent juntados por
     artista+álbum (listen_key). Un grupo sale solo si NINGUNA de sus copias
     tiene scrobbles, ni con el tag del álbum ni de una sola pista: más
@@ -589,7 +610,13 @@ def _unheard_albums() -> list[dict]:
                 g["id"] = g["id"] or r["id"]  # el id de Navidrome, para playlists
             else:
                 g["paths"].append(r["path"])
-    return [g for g in groups.values() if not g["heard"]]
+    unheard = [g for g in groups.values() if not g["heard"]]
+    index = mix.load_index()
+    counter = mix.MixCounter(index) if index is not None else None
+    for g in unheard:
+        del g["heard"]
+        g["mix"] = counter.count(g["artist"], g["album"]) if counter else None  # None: sin library.db
+    return unheard
 
 
 @app.route("/api/unheard")
@@ -597,12 +624,13 @@ def api_unheard():
     page = max(1, _int_or(request.args.get("page"), 1))
     per_page = min(200, max(1, _int_or(request.args.get("per_page"), PER_PAGE)))
     source_ok = UNHEARD_SOURCES.get(request.args.get("source"), UNHEARD_SOURCES["all"])
+    mix_ok = UNHEARD_MIX.get(request.args.get("mix"), lambda n: True)
     text = {arg: request.args.get(arg, "").strip().casefold() for arg in ("artist", "album", "genre")}
     year_from = _int_or(request.args.get("year_from"), None)
     year_to = _int_or(request.args.get("year_to"), None)
 
     def keep(it):
-        if not source_ok(it["sources"]):
+        if not source_ok(it["sources"]) or not mix_ok(it["mix"]):
             return False
         if any(v and v not in (it[k] or "").casefold() for k, v in text.items()):
             return False
@@ -622,7 +650,6 @@ def api_unheard():
     chunk = items[(page - 1) * per_page: page * per_page]
     for it in chunk:
         it["sources"] = sorted(it["sources"])
-        del it["heard"]
     return jsonify({"total": len(items), "page": page, "per_page": per_page, "items": chunk})
 
 
@@ -1256,11 +1283,14 @@ const LIBRARY_VIEWS = {
         noun: 'discos sin ni una pista escuchada',
         sources: [['all', 'Todas'], ['navidrome', 'En Navidrome'], ['qbittorrent', 'En qBittorrent'],
                   ['only_navidrome', 'Solo en Navidrome'], ['only_qbittorrent', 'Solo en qBittorrent']],
+        selects: [['mix', 'Mix', [['', 'Da igual'], ['yes', 'Con temas en Mix'], ['no', 'Sin temas en Mix']]]],
         columns: [
             { key: 'added', label: 'Añadido', title: 'Navidrome: fecha de alta en la biblioteca; qBittorrent: fecha en que se añadió el torrent. Si está en los dos, la más antigua',
               render: it => it.added ? new Date(it.added).toLocaleDateString('es-ES') : '—' },
             { key: 'sources', label: 'Fuente', sortable: false, render: it => it.sources.map(s => SOURCE_LABELS[s]).join(' + ') },
             { key: 'song_count', label: 'Pistas', title: 'En qBittorrent, ficheros de audio de la carpeta', render: it => it.song_count || '—' },
+            { key: 'mix', label: 'En Mix', title: 'Temas del disco en la carpeta Mix (mismo criterio que el icono M)',
+              render: it => it.mix === null ? '?' : (it.mix || '—') },
         ],
     },
 };
@@ -1294,6 +1324,7 @@ function buildLibraryPanel(mode) {
             ${field('year_from', 'Año desde', 'type="number" placeholder="1990"')}
             ${field('year_to', 'Año hasta', 'type="number" placeholder="2026"')}
             ${view.sources ? `<div><label>Fuente</label><select id="lib-${mode}-source">${view.sources.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>` : ''}
+            ${(view.selects || []).map(([name, label, opts]) => `<div><label>${label}</label><select id="lib-${mode}-${name}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>`).join('')}
             <div class="actions">
                 <button data-action="search">Buscar</button>
                 <button class="secondary" data-action="clear">Limpiar</button>
@@ -1340,7 +1371,7 @@ async function searchLibrary(mode, page) {
     view.page = page;
     const params = new URLSearchParams({ page: page, sort: view.sortKey, dir: view.sortDir });
     if (view.listened) params.set('listened', view.listened);
-    ['artist', 'album', 'genre', 'year_from', 'year_to', 'source'].forEach(name => {
+    ['artist', 'album', 'genre', 'year_from', 'year_to', 'source', 'mix'].forEach(name => {
         const el = libraryEl(mode, name);
         const value = el ? el.value.trim() : '';
         if (value) params.set(name, value);

@@ -39,6 +39,8 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   los dos) y orden por fecha de alta (en qBittorrent, la de añadido del
   torrent). Los discos de qBittorrent salen de `music.db` de trasvase
   (colección 2) y sus pistas, de los nombres de fichero que da la API.
+  Filtro «Mix» (con / sin temas en la carpeta Mix, según `library.db` de
+  mixxx_info, el mismo criterio que el icono M de ya_lo_tengo).
 
 ## Variables de entorno
 
@@ -65,6 +67,7 @@ QB_PASS=...
 QB_DOWNLOADS_PATH=/downloads  # carpeta de descargas tal como la ve qBittorrent
 TRASVASE_DB=/trasvase.db      # music.db de trasvase (colección 2 = carpeta de qBittorrent)
 TRASVASE_COLLECTION_2=/mnt/music/coleccion2  # esa misma carpeta en las rutas de music.db
+MIXXX_DB=/mixxx/library.db  # library.db de mixxx_info (filtro «Mix»; opcional)
 LASTFM_API_KEY=...
 DB_PATH=/app/discos_pendientes.db
 MUSICA_LOCAL_DB=/musica_local.sqlite

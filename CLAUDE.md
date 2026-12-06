@@ -186,6 +186,16 @@ qBittorrent no se pueden seleccionar.
 - ~140 carpetas no están en ningún torrent (borrados de qBittorrent): sin
   fecha ni pistas, solo se cruzan por el tag del álbum.
 
+Filtro y columna «En Mix»: `mix.py` copia `norm`/`artist_match`/
+`album_match` de `services/ya_lo_tengo/app.py` y cuenta temas de
+`library.db` de mixxx_info (`MIXXX_DB`) igual que su icono M, para que
+filtro e icono digan lo mismo; si se cambia el criterio allí, cambiarlo
+aquí. Es por subcadena (más laxo que `listen_key`): "Kick iii" casa con
+"Kick iiii". Sin `library.db` montada, `mix` es `None` ("?" en la UI) y el
+filtro «Con temas en Mix» no devuelve nada. El resultado de
+`_unheard_albums()` se cachea en memoria hasta que cambie un sync o el
+mtime de `library.db` (el cruce tarda ~0,7 s).
+
 Un título de pista igual a otra canción ya escuchada del mismo artista
 cuenta como escuchada aunque sea de otro disco: el error va hacia no
 mostrar el disco, no hacia mostrar uno oído.

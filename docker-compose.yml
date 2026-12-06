@@ -14,11 +14,13 @@ services:
       - MUSICA_LOCAL_DB=/musica_local/musica_local.sqlite
       - LASTFM_DB=/data/lastfm_stats.db
       - TRASVASE_DB=/trasvase/music.db
+      - MIXXX_DB=/mixxx/library.db
     volumes:
       - .:/app
       - ${MUSICA_LOCAL_DIR:-./datos/musica_local}:/musica_local:ro
       - ${LASTFM_DIR:-./datos/lastfm}:/data:ro
       - ${TRASVASE_DIR:-./datos/trasvase}:/trasvase:ro
+      - ${MIXXX_DIR:-./datos/mixxx}:/mixxx:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

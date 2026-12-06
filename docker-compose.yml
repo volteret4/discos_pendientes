@@ -30,6 +30,8 @@ services:
       tumtumpa.ofelia: "discos_pendientes"
       ofelia.job-exec.discos-pendientes-daily.schedule: "0 40 0 * * *"
       ofelia.job-exec.discos-pendientes-daily.command: "nice -n 19 ionice -c 3 python3 sync.py"
+      ofelia.job-exec.discos-pendientes-no-escuchados.schedule: "0 0 7 1 * *"
+      ofelia.job-exec.discos-pendientes-no-escuchados.command: "nice -n 19 python3 no_escuchados.py"
 
   # Ofelia lanza los trabajos programados de las etiquetas ofelia.job-exec.* de arriba
   # (los mismos horarios que en tumtumpa). Solo ve los contenedores de este repo.

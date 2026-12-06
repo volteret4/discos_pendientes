@@ -715,6 +715,17 @@ def api_unheard():
                     "genre_counts": genre_counts.most_common()})
 
 
+@app.route("/api/no-escuchados/avance")
+def api_no_escuchados_avance():
+    """Meses de la carpeta «No escuchados» y, por playlist, discos y canciones ya escuchados
+    (no_escuchados.py). Lo usa el menú de música de la máquina de juegos. ?refrescar=1 salta la caché."""
+    import no_escuchados
+    try:
+        return jsonify(no_escuchados.avance(refrescar=bool(request.args.get("refrescar"))))
+    except navidrome_client.NavidromeError as e:
+        return jsonify({"error": str(e)}), 502
+
+
 @app.route("/api/enrichment")
 def api_enrichment():
     """Como /api/library/<id>/enrichment, por artista y álbum: para los

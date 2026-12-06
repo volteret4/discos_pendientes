@@ -48,6 +48,15 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   (`UNHEARD_PLAYLIST_FOLDER`; necesita el fork con carpetas de playlists), y
   «Seleccionar todos los del filtro» marca de golpe los que están en Navidrome.
 
+- **Playlists mensuales de no escuchados** (`no_escuchados.py`): el día 1, los discos de Nunca escuchados
+  que están en Navidrome y se dieron de alta el mes anterior van a `No escuchados/AAAA-MM/AAAA-MM
+  Supergénero`, como las de «Mensuales» (que llevan todo lo descargado, escuchado o no). El supergénero sale
+  del servicio generos: lo guardado para la carpeta del disco, si no sus etiquetas con la taxonomía, si no
+  las propuestas de generos, y si no «Otros». Repetir un mes solo añade lo que falte. A mano:
+  `docker compose exec discos-pendientes python3 no_escuchados.py --mes AAAA-MM [--dry-run]`.
+  `GET /api/no-escuchados/avance` da por mes y playlist cuántos discos y canciones tienen ya scrobble y la
+  primera canción sin escuchar (lo usa el menú de música de la máquina de juegos).
+
 ## Variables de entorno
 
 ```bash
@@ -75,6 +84,7 @@ TRASVASE_DB=/trasvase.db      # music.db de trasvase (colección 2 = carpeta de 
 TRASVASE_COLLECTION_2=/mnt/music/coleccion2  # esa misma carpeta en las rutas de music.db
 MIXXX_DB=/mixxx/library.db  # library.db de mixxx_info (filtro «Mix»; opcional)
 UNHEARD_PLAYLIST_FOLDER=No escuchados  # carpeta de playlists de Nunca escuchados
+GENEROS_URL=http://host.docker.internal:8785  # servicio generos (supergéneros de las playlists mensuales)
 LASTFM_API_KEY=...
 DB_PATH=/app/discos_pendientes.db
 MUSICA_LOCAL_DB=/musica_local.sqlite
@@ -125,6 +135,7 @@ El `docker-compose.yml` trae su propia [Ofelia](https://github.com/mcuadros/ofel
 | Trabajo | Cuándo | Qué lanza |
 |---|---|---|
 | `discos-pendientes-daily` | `0 40 0 * * *` | `python3 sync.py` |
+| `discos-pendientes-no-escuchados` | `0 0 7 1 * *` | `python3 no_escuchados.py` (playlists del mes anterior) |
 
 Para cambiar una hora, edita su etiqueta `ofelia.job-exec.<trabajo>.schedule` en `docker-compose.yml` y vuelve a hacer `docker compose up -d`. Para lanzarlo a mano: `docker compose exec <servicio> <orden>`. Para no tener actualizaciones automáticas: `docker compose stop ofelia`.
 

@@ -219,6 +219,20 @@ Un título de pista igual a otra canción ya escuchada del mismo artista
 cuenta como escuchada aunque sea de otro disco: el error va hacia no
 mostrar el disco, no hacia mostrar uno oído.
 
+## Playlists mensuales de no escuchados (no_escuchados.py)
+
+- Mes = fecha de alta del grupo de Nunca escuchados (`added`, la más antigua entre Navidrome y qBittorrent);
+  solo los que tienen id de Navidrome. 2026-10 tiene ~855 discos porque la biblioteca se volvió a dar de
+  alta ese mes.
+- Supergénero con generos (`GENEROS_URL`; el contenedor no está en su red, se llega por el host). El cruce
+  disco ↔ carpeta de generos es **por ruta real**: el reproductor «discos_pendientes [python-requests]» del
+  usuario `music` tiene «Informar ruta real» activado en Navidrome (Reproductores). Sin eso el API de
+  Subsonic da una ruta inventada con las etiquetas (`Artista/Disco/pista`) y no casa con nada. Si se borra
+  ese reproductor en Navidrome, hay que volver a activarlo. Las propuestas de generos van en vivo (~3 s por
+  disco), por eso el trabajo es mensual y no en `sync.py`.
+- Repetir un mes solo añade canciones que falten; nunca quita las escuchadas (el avance las necesita).
+- El avance (`/api/no-escuchados/avance`) se cachea 10 min en memoria (`AVANCE_TTL`).
+
 ## Por qué nunca se toca STATUS de VTODO
 
 `services/dieta_sonora/estadisticas/albums_log/cal_to_estadisticas.py` ya

@@ -41,6 +41,12 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   (colección 2) y sus pistas, de los nombres de fichero que da la API.
   Filtro «Mix» (con / sin temas en la carpeta Mix, según `library.db` de
   mixxx_info, el mismo criterio que el icono M de ya_lo_tengo).
+  Filtro de géneros con recuento (se pueden elegir varios: vale cualquiera);
+  los discos sin género usan los del artista (MusicBrainz, de
+  `lastfm_stats.db`), marcados con «~». Las playlists nuevas que se crean
+  desde esta pestaña van a la carpeta «No escuchados» de Navidrome
+  (`UNHEARD_PLAYLIST_FOLDER`; necesita el fork con carpetas de playlists), y
+  «Seleccionar todos los del filtro» marca de golpe los que están en Navidrome.
 
 ## Variables de entorno
 
@@ -68,6 +74,7 @@ QB_DOWNLOADS_PATH=/downloads  # carpeta de descargas tal como la ve qBittorrent
 TRASVASE_DB=/trasvase.db      # music.db de trasvase (colección 2 = carpeta de qBittorrent)
 TRASVASE_COLLECTION_2=/mnt/music/coleccion2  # esa misma carpeta en las rutas de music.db
 MIXXX_DB=/mixxx/library.db  # library.db de mixxx_info (filtro «Mix»; opcional)
+UNHEARD_PLAYLIST_FOLDER=No escuchados  # carpeta de playlists de Nunca escuchados
 LASTFM_API_KEY=...
 DB_PATH=/app/discos_pendientes.db
 MUSICA_LOCAL_DB=/musica_local.sqlite

@@ -92,7 +92,7 @@ def editable_playlists() -> list[dict]:
     user = username()
     playlists = _call("getPlaylists").get("playlists", {}).get("playlist", [])
     return sorted(
-        ({"id": p["id"], "name": p["name"], "song_count": p.get("songCount", 0)}
+        ({"id": p["id"], "name": p["name"], "song_count": p.get("songCount", 0), "folder_id": p.get("folderId")}
          for p in playlists if p.get("owner") == user),
         key=lambda p: p["name"].lower(),
     )
@@ -117,3 +117,29 @@ def create_playlist(name: str, song_ids: list[str]) -> str:
 
 def add_to_playlist(playlist_id: str, song_ids: list[str]) -> None:
     _call("updatePlaylist", timeout=120, playlistId=playlist_id, songIdToAdd=song_ids)
+
+
+# ── Carpetas de playlists (fork de Navidrome con playlistFolders) ────────
+# Mismas llamadas que ~/Scripts/Musica/playlists/navidrome/sync_mix_playlists.py
+# de pepecono. Las carpetas son de cada usuario.
+
+
+def playlist_folder_id(path: str, create: bool = True) -> str | None:
+    """Id de la carpeta "A/B" del usuario, creándola si falta (salvo
+    create=False, que devuelve None). Lanza NavidromeError si el servidor no
+    tiene carpetas de playlists (Navidrome sin el fork)."""
+    folders = _call("getPlaylistFolders").get("playlistFolders", {}).get("folder", [])
+    by_key = {(f.get("parentId", ""), f["name"]): f["id"] for f in folders}
+    parent = ""
+    for part in [p.strip() for p in path.split("/") if p.strip()]:
+        if (parent, part) not in by_key:
+            if not create:
+                return None
+            params = {"name": part, **({"parentId": parent} if parent else {})}
+            by_key[(parent, part)] = _call("createPlaylistFolder", **params)["playlistFolder"]["id"]
+        parent = by_key[(parent, part)]
+    return parent or None
+
+
+def move_playlist_to_folder(playlist_id: str, folder_id: str) -> None:
+    _call("updatePlaylist", playlistId=playlist_id, folderId=folder_id)

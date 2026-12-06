@@ -83,6 +83,11 @@ def unheard_db(patched_db, monkeypatch, tmp_path):
         INSERT INTO albums VALUES (11, 1, 'Reciente');
         INSERT INTO scrobbles VALUES (1, 10, 'x', 1000);
         INSERT INTO scrobbles VALUES (1, 11, 'y', 2000);
+        CREATE TABLE genres (genre_id INTEGER PRIMARY KEY, name TEXT, name_normalized TEXT);
+        CREATE TABLE artist_genres (artist_id INTEGER, genre_id INTEGER);
+        INSERT INTO artists VALUES (2, 'Nadie');
+        INSERT INTO genres VALUES (1, 'Techno', 'techno');
+        INSERT INTO artist_genres VALUES (2, 1);
         """
     )
     conn.commit()
@@ -101,7 +106,7 @@ def unheard_db(patched_db, monkeypatch, tmp_path):
         CREATE TABLE albums (id INTEGER PRIMARY KEY, artist_id INTEGER, title TEXT, year INTEGER, genre TEXT,
                              path TEXT, collection INTEGER);
         INSERT INTO artists VALUES (1, 'Nadie'), (2, 'Oído');
-        INSERT INTO albums VALUES (100, 1, 'Nuevo', 2024, NULL, '/mnt/music/coleccion2/Nuevo [FLAC]', 2);
+        INSERT INTO albums VALUES (100, 1, 'Nuevo', 2024, 'Idm; Ambient', '/mnt/music/coleccion2/Nuevo [FLAC]', 2);
         INSERT INTO albums VALUES (101, 1, 'Compartido', NULL, NULL, '/mnt/music/coleccion2/Compartido', 2);
         INSERT INTO albums VALUES (102, 2, 'Reciente', NULL, NULL, '/mnt/music/coleccion2/Discografía/Oído', 2);
         INSERT INTO albums VALUES (103, 2, 'Pistas', NULL, NULL, '/mnt/music/coleccion2/Discografía/Pistas', 2);
@@ -117,11 +122,12 @@ def unheard_db(patched_db, monkeypatch, tmp_path):
         return c
 
     monkeypatch.setattr(sync, "get_lastfm_conn", lastfm)
+    monkeypatch.setattr(server, "get_lastfm_conn", lastfm)
     monkeypatch.setattr(sync, "get_trasvase_conn", trasvase)
     monkeypatch.setattr(qbittorrent_client, "Client", _FakeQbt)
     monkeypatch.setattr(navidrome_client, "fetch_albums", lambda: [
         {"id": "a1", "name": "Viejo", "artist": "Oído", "year": 1990, "songCount": 1, "created": "2020-01-01T00:00:00Z"},
-        {"id": "a3", "name": "Virgen", "artist": "Nadie", "year": 2001, "songCount": 1, "created": "2022-01-01T00:00:00Z"},
+        {"id": "a3", "name": "Virgen", "artist": "Nadie", "year": 2001, "genre": "IDM/Electro", "songCount": 1, "created": "2022-01-01T00:00:00Z"},
         {"id": "a4", "name": "Compartido", "artist": "Nadie", "year": 2010, "songCount": 1, "created": "2023-01-01T00:00:00Z"},
         {"id": "a5", "name": "Suelta", "artist": "Oído", "songCount": 3, "created": "2024-06-01T00:00:00Z"},
     ])
@@ -227,3 +233,82 @@ def test_mix_counter_matches_ya_lo_tengo_rules():
     counter = mix.MixCounter({"the beatles": {"abbey road remastered": 3}, "be": {"abbey road": 1}})
     assert counter.count("Beatles", "Abbey Road") == 3  # "be" no: menos de 3 letras
     assert counter.count("Beatles", "Help") == 0
+
+
+def _items(client, **params):
+    return client.get("/api/unheard", query_string=params).get_json()
+
+
+def test_unheard_genres(client):
+    by_album = {i["album"]: i for i in _items(client)["items"]}
+    # Separados por / y ;, unificados sin distinguir mayúsculas (manda la grafía más frecuente).
+    assert by_album["Virgen"]["genres"] == ["IDM", "Electro"]
+    assert by_album["Nuevo"]["genres"] == ["IDM", "Ambient"]
+    # Sin género en las etiquetas: los del artista, marcados.
+    assert (by_album["Compartido"]["genres"], by_album["Compartido"]["genre_from_artist"]) == (["Techno"], True)
+    assert dict(_items(client)["genre_counts"])["IDM"] == 2
+
+    assert sorted(_albums(client, genres="idm")) == ["Nuevo", "Virgen"]
+    assert sorted(_albums(client, genres=["Ambient", "Techno"])) == ["Compartido", "Nuevo"]
+    assert _albums(client, genres="idm", mix="yes") == ["Nuevo"]
+    # El recuento no depende de los géneros elegidos, sí del resto de filtros.
+    assert dict(_items(client, genres="Techno")["genre_counts"])["IDM"] == 2
+    assert "IDM" not in dict(_items(client, source="only_navidrome", album="compartido")["genre_counts"])
+
+
+def test_unheard_ids_only_skips_torrent_only(client):
+    items = _items(client, ids_only=1)["items"]
+    assert sorted(i["id"] for i in items) == ["a3", "a4"]
+    assert [i["id"] for i in _items(client, ids_only=1, genres="ambient")["items"]] == []
+
+
+@pytest.fixture
+def nd_folders(monkeypatch):
+    """Navidrome falso con carpetas: existe "No escuchados" (f1) con la playlist p1."""
+    state = {"folders": [{"id": "f1", "name": "No escuchados"}], "moved": [], "created": []}
+
+    def call(endpoint, timeout=60, **params):
+        if endpoint == "getPlaylistFolders":
+            return {"playlistFolders": {"folder": state["folders"]}}
+        if endpoint == "createPlaylistFolder":
+            state["folders"].append({"id": "f2", "name": params["name"]})
+            return {"playlistFolder": {"id": "f2"}}
+        if endpoint == "updatePlaylist":
+            state["moved"].append((params["playlistId"], params["folderId"]))
+            return {}
+        if endpoint == "getPlaylists":
+            return {"playlists": {"playlist": [
+                {"id": "p1", "name": "Dentro", "owner": "music", "folderId": "f1"},
+                {"id": "p2", "name": "Fuera", "owner": "music"},
+            ]}}
+        raise AssertionError(endpoint)
+
+    monkeypatch.setenv("NAVIDROME_USER", "music")
+    monkeypatch.setattr(navidrome_client, "_call", call)
+    monkeypatch.setattr(navidrome_client, "album_song_ids", lambda album_id: ["s-" + album_id])
+    monkeypatch.setattr(navidrome_client, "create_playlist", lambda name, ids: state["created"].append((name, ids)) or "new-id")
+    return state
+
+
+def test_playlists_in_unheard_folder(client, nd_folders):
+    assert [p["id"] for p in client.get("/api/navidrome/playlists?folder=unheard").get_json()["items"]] == ["p1"]
+    assert len(client.get("/api/navidrome/playlists").get_json()["items"]) == 2
+
+
+def test_new_playlist_goes_to_unheard_folder(client, nd_folders):
+    r = client.post("/api/navidrome/playlist", json={"album_ids": ["a3", "a4"], "name": "Techno sin oír", "folder": "unheard"})
+    assert r.status_code == 200, r.get_json()
+    assert nd_folders["created"] == [("Techno sin oír", ["s-a3", "s-a4"])]
+    assert nd_folders["moved"] == [("new-id", "f1")]
+    assert r.get_json()["folder"] == "No escuchados"
+
+
+def test_unheard_folder_is_created_if_missing(client, nd_folders, monkeypatch):
+    monkeypatch.setattr(server, "UNHEARD_PLAYLIST_FOLDER", "Otra/Sub")
+    client.post("/api/navidrome/playlist", json={"album_ids": ["a3"], "name": "x", "folder": "unheard"})
+    assert nd_folders["moved"] == [("new-id", "f2")]
+
+
+def test_playlist_without_folder_is_not_moved(client, nd_folders):
+    client.post("/api/navidrome/playlist", json={"album_ids": ["a3"], "name": "x"})
+    assert nd_folders["moved"] == []

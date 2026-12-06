@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import os
+import re
+import sqlite3
 import threading
+from collections import Counter
 from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request, render_template_string
@@ -462,7 +465,9 @@ LIBRARY_SORT_COLUMNS = {
     "last_ts": "last_ts",
     "plays": "plays",
 }
-MAX_ALBUMS_PER_ADD = 200
+MAX_ALBUMS_PER_ADD = 500
+# Carpeta de playlists de Navidrome para las que se crean desde Nunca escuchados.
+UNHEARD_PLAYLIST_FOLDER = os.environ.get("UNHEARD_PLAYLIST_FOLDER", "No escuchados")
 
 _library_sync_error = None
 
@@ -611,12 +616,59 @@ def _compute_unheard_albums() -> list[dict]:
             else:
                 g["paths"].append(r["path"])
     unheard = [g for g in groups.values() if not g["heard"]]
+    _add_genres(unheard)
     index = mix.load_index()
     counter = mix.MixCounter(index) if index is not None else None
     for g in unheard:
         del g["heard"]
         g["mix"] = counter.count(g["artist"], g["album"]) if counter else None  # None: sin library.db
     return unheard
+
+
+_GENRE_SPLIT = re.compile(r"\s*[;,/|]\s*")
+
+
+def _split_genres(value) -> list[str]:
+    return [g for g in _GENRE_SPLIT.split(value or "") if g]
+
+
+def _artist_genres() -> dict:
+    """{listen_key(artista): [géneros]} de lastfm_stats.db (MusicBrainz),
+    para los discos sin género en sus etiquetas."""
+    out = {}
+    try:
+        conn = get_lastfm_conn()
+        rows = conn.execute(
+            """
+            SELECT ar.name AS artist, g.name AS genre FROM artist_genres ag
+            JOIN artists ar ON ar.artist_id = ag.artist_id JOIN genres g ON g.genre_id = ag.genre_id
+            """
+        ).fetchall()
+        conn.close()
+    except sqlite3.Error:
+        return out
+    for r in rows:
+        out.setdefault(listen_key(r["artist"]), []).append(r["genre"])
+    return out
+
+
+def _add_genres(items: list[dict]) -> None:
+    """genres (lista, nombres unificados sin distinguir mayúsculas: el más
+    frecuente manda), genre (texto para mostrar/ordenar) y genre_from_artist."""
+    by_artist = _artist_genres()
+    for it in items:
+        it["genres"] = _split_genres(it["genre"])
+        it["genre_from_artist"] = False
+        if not it["genres"]:
+            it["genres"] = by_artist.get(listen_key(it["artist"]), [])[:3]
+            it["genre_from_artist"] = bool(it["genres"])
+    spellings = Counter(g for it in items for g in it["genres"])
+    display = {}
+    for g, _ in spellings.most_common():
+        display.setdefault(g.casefold(), g)
+    for it in items:
+        it["genres"] = list(dict.fromkeys(display[g.casefold()] for g in it["genres"]))
+        it["genre"] = ", ".join(it["genres"]) or None
 
 
 @app.route("/api/unheard")
@@ -626,6 +678,7 @@ def api_unheard():
     source_ok = UNHEARD_SOURCES.get(request.args.get("source"), UNHEARD_SOURCES["all"])
     mix_ok = UNHEARD_MIX.get(request.args.get("mix"), lambda n: True)
     text = {arg: request.args.get(arg, "").strip().casefold() for arg in ("artist", "album", "genre")}
+    wanted_genres = {g.casefold() for g in request.args.getlist("genres") if g.strip()}
     year_from = _int_or(request.args.get("year_from"), None)
     year_to = _int_or(request.args.get("year_to"), None)
 
@@ -639,6 +692,14 @@ def api_unheard():
         return year_to is None or (it["year"] is not None and it["year"] <= year_to)
 
     items = [it for it in _unheard_albums() if keep(it)]
+    # Recuento por género antes de aplicar la selección de géneros, para el desplegable.
+    genre_counts = Counter(g for it in items for g in it["genres"])
+    if wanted_genres:
+        items = [it for it in items if wanted_genres & {g.casefold() for g in it["genres"]}]
+    if request.args.get("ids_only"):
+        # «Seleccionar todos los del filtro»: solo los que están en Navidrome.
+        return jsonify({"items": [{"id": it["id"], "artist": it["artist"], "album": it["album"]}
+                                  for it in items if it["id"]]})
     sort = request.args.get("sort") if request.args.get("sort") in UNHEARD_SORT_KEYS else "added"
     desc = request.args.get("dir", "desc") == "desc"
     items.sort(key=lambda it: (it["artist"].casefold(), it["album"].casefold()))
@@ -650,7 +711,8 @@ def api_unheard():
     chunk = items[(page - 1) * per_page: page * per_page]
     for it in chunk:
         it["sources"] = sorted(it["sources"])
-    return jsonify({"total": len(items), "page": page, "per_page": per_page, "items": chunk})
+    return jsonify({"total": len(items), "page": page, "per_page": per_page, "items": chunk,
+                    "genre_counts": genre_counts.most_common()})
 
 
 @app.route("/api/enrichment")
@@ -694,8 +756,18 @@ def api_library_enrichment(album_id):
 
 @app.route("/api/navidrome/playlists")
 def api_navidrome_playlists():
+    """?folder=unheard: solo las de la carpeta UNHEARD_PLAYLIST_FOLDER."""
     try:
-        return jsonify({"user": navidrome_client.username(), "items": navidrome_client.editable_playlists()})
+        items = navidrome_client.editable_playlists()
+        folder = None
+        if request.args.get("folder") == "unheard":
+            folder = UNHEARD_PLAYLIST_FOLDER
+            try:
+                folder_id = navidrome_client.playlist_folder_id(folder, create=False)
+            except navidrome_client.NavidromeError:
+                folder_id = None  # Navidrome sin carpetas: no hay ninguna dentro
+            items = [p for p in items if folder_id and p["folder_id"] == folder_id]
+        return jsonify({"user": navidrome_client.username(), "folder": folder, "items": items})
     except navidrome_client.NavidromeError as e:
         return jsonify({"error": str(e)}), 502
 
@@ -704,11 +776,14 @@ def api_navidrome_playlists():
 def api_navidrome_add_to_playlist():
     """Añade álbumes enteros, en orden, a una playlist existente
     (playlist_id) o nueva (name). No repite canciones que ya estén, así que
-    reintentar es seguro."""
+    reintentar es seguro. Con "folder": "unheard", la nueva se archiva en la
+    carpeta UNHEARD_PLAYLIST_FOLDER (creándola si falta)."""
     data = request.get_json(silent=True) or {}
     album_ids = data.get("album_ids")
     playlist_id = (data.get("playlist_id") or "").strip()
     name = (data.get("name") or "").strip()
+    folder = UNHEARD_PLAYLIST_FOLDER if data.get("folder") == "unheard" else None
+    warning = None
     if not isinstance(album_ids, list) or not album_ids or not all(isinstance(a, str) for a in album_ids):
         return jsonify({"error": "No hay álbumes seleccionados"}), 400
     if len(album_ids) > MAX_ALBUMS_PER_ADD:
@@ -738,12 +813,19 @@ def api_navidrome_add_to_playlist():
                 navidrome_client.add_to_playlist(playlist_id, to_add)
         else:
             playlist_id = navidrome_client.create_playlist(name, to_add)
+            if folder:
+                try:
+                    navidrome_client.move_playlist_to_folder(
+                        playlist_id, navidrome_client.playlist_folder_id(folder))
+                except (navidrome_client.NavidromeError, KeyError):
+                    app.logger.exception("carpeta de playlists")
+                    warning = f"Creada, pero no se pudo meter en la carpeta «{folder}»"
     except navidrome_client.NavidromeError as e:
         return jsonify({"error": str(e)}), 502
 
     return jsonify({
         "playlist_id": playlist_id, "name": existing["name"], "added": len(to_add),
-        "failed_albums": failed,
+        "failed_albums": failed, "folder": folder, "warning": warning,
     })
 
 
@@ -832,6 +914,10 @@ tr:hover td { background: var(--surface-2); }
 body.has-playlist-bar { padding-bottom: 90px; }
 #playlist-bar { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 100; background: var(--surface); border-top: 1px solid var(--accent); padding: 12px 20px; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 #playlist-bar.visible { display: flex; }
+.genre-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.genre-chip { background: var(--accent-2); color: #fff; border-radius: 10px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.genre-chip:hover { text-decoration: line-through; }
+#pl_folder { color: var(--text-muted); }
 #playlist-bar select, #playlist-bar input { padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; }
 #pl_name { min-width: 260px; }
 #pl_count { color: #fff; font-weight: 600; }
@@ -951,6 +1037,7 @@ body.has-playlist-bar { padding-bottom: 90px; }
 
 <div id="playlist-bar">
     <span id="pl_count"></span>
+    <span id="pl_folder" hidden></span>
     <select id="pl_target" onchange="updatePlaylistBar()"></select>
     <input type="text" id="pl_name" placeholder="Nombre de la nueva playlist" maxlength="200">
     <button id="pl_add" onclick="addSelectionToPlaylist()">Añadir a playlist</button>
@@ -1279,6 +1366,7 @@ const LIBRARY_VIEWS = {
     },
     'nunca': {
         endpoint: '/api/unheard', sortKey: 'added', sortDir: 'desc', page: 1, items: [], loaded: false,
+        genreFacet: true, genres: [], playlistFolder: 'unheard',
         search: searchNunca,
         noun: 'discos sin ni una pista escuchada',
         sources: [['all', 'Todas'], ['navidrome', 'En Navidrome'], ['qbittorrent', 'En qBittorrent'],
@@ -1320,7 +1408,10 @@ function buildLibraryPanel(mode) {
     const panel = document.getElementById('tab-' + mode);
     panel.innerHTML = `
         <div class="filters">
-            ${field('artist', 'Artista')}${field('album', 'Álbum')}${field('genre', 'Género')}
+            ${field('artist', 'Artista')}${field('album', 'Álbum')}
+            ${view.genreFacet
+                ? `<div><label>Géneros (cualquiera de ellos)</label><select id="lib-${mode}-genre_pick"><option value="">Añadir género…</option></select><div class="genre-chips" id="lib-${mode}-genre_chips"></div></div>`
+                : field('genre', 'Género')}
             ${field('year_from', 'Año desde', 'type="number" placeholder="1990"')}
             ${field('year_to', 'Año hasta', 'type="number" placeholder="2026"')}
             ${view.sources ? `<div><label>Fuente</label><select id="lib-${mode}-source">${view.sources.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>` : ''}
@@ -1328,6 +1419,7 @@ function buildLibraryPanel(mode) {
             <div class="actions">
                 <button data-action="search">Buscar</button>
                 <button class="secondary" data-action="clear">Limpiar</button>
+                ${view.endpoint ? `<button class="secondary" data-action="select-all" title="Selecciona todos los discos del filtro que están en Navidrome (los que solo están en qBittorrent no pueden ir a una playlist)">Seleccionar todos los del filtro</button>` : ''}
                 <button class="secondary" data-action="sync" title="Vuelve a leer la biblioteca de Navidrome y los discos de qBittorrent y a cruzarlos con Last.fm + ListenBrainz">Actualizar</button>
                 <span class="staleness-status library-status"></span>
             </div>
@@ -1348,9 +1440,18 @@ function buildLibraryPanel(mode) {
     panel.querySelector('[data-action=clear]').addEventListener('click', () => {
         panel.querySelectorAll('.filters input').forEach(i => i.value = '');
         panel.querySelectorAll('.filters select').forEach(sel => sel.selectedIndex = 0);
+        if (view.genreFacet) view.genres = [];
         view.search(1);
     });
-    panel.querySelectorAll('.filters select').forEach(sel => sel.addEventListener('change', () => view.search(1)));
+    panel.querySelectorAll('.filters select').forEach(sel => sel.addEventListener('change', () => {
+        if (sel.id === `lib-${mode}-genre_pick`) {
+            if (sel.value && !view.genres.includes(sel.value)) view.genres.push(sel.value);
+            sel.value = '';
+        }
+        view.search(1);
+    }));
+    const selectAll = panel.querySelector('[data-action=select-all]');
+    if (selectAll) selectAll.addEventListener('click', () => selectAllFiltered(mode));
     panel.querySelectorAll('.filters input').forEach(i => i.addEventListener('keydown', e => {
         if (e.key === 'Enter') view.search(1);
     }));
@@ -1366,21 +1467,54 @@ function buildLibraryPanel(mode) {
     });
 }
 
-async function searchLibrary(mode, page) {
+function libraryParams(mode) {
     const view = LIBRARY_VIEWS[mode];
-    view.page = page;
-    const params = new URLSearchParams({ page: page, sort: view.sortKey, dir: view.sortDir });
+    const params = new URLSearchParams({ sort: view.sortKey, dir: view.sortDir });
     if (view.listened) params.set('listened', view.listened);
     ['artist', 'album', 'genre', 'year_from', 'year_to', 'source', 'mix'].forEach(name => {
         const el = libraryEl(mode, name);
         const value = el ? el.value.trim() : '';
         if (value) params.set(name, value);
     });
+    (view.genres || []).forEach(g => params.append('genres', g));
+    return params;
+}
+
+function renderGenreFacet(mode, counts) {
+    const view = LIBRARY_VIEWS[mode];
+    const pick = libraryEl(mode, 'genre_pick');
+    pick.innerHTML = '<option value="">Añadir género…</option>' + (counts || [])
+        .filter(([g]) => !view.genres.includes(g))
+        .map(([g, n]) => `<option value="${escapeAttr(g)}">${escapeHtml(g)} (${n})</option>`).join('');
+    const chips = libraryEl(mode, 'genre_chips');
+    chips.innerHTML = view.genres.map((g, i) => `<span class="genre-chip" data-i="${i}" title="Quitar">${escapeHtml(g)} ×</span>`).join('');
+    chips.querySelectorAll('.genre-chip').forEach(el => el.addEventListener('click', () => {
+        view.genres.splice(parseInt(el.dataset.i), 1);
+        view.search(1);
+    }));
+}
+
+async function selectAllFiltered(mode) {
+    const view = LIBRARY_VIEWS[mode];
+    const params = libraryParams(mode);
+    params.set('ids_only', '1');
+    const data = await (await fetch(view.endpoint + '?' + params.toString())).json();
+    data.items.forEach(it => setSelected(it, true));
+    renderLibrarySelection();
+    setPlaylistStatus(`${data.items.length} discos del filtro seleccionados (solo los que están en Navidrome)`);
+}
+
+async function searchLibrary(mode, page) {
+    const view = LIBRARY_VIEWS[mode];
+    view.page = page;
+    const params = libraryParams(mode);
+    params.set('page', page);
     const [data] = await Promise.all([
         fetch((view.endpoint || '/api/library') + '?' + params.toString()).then(r => r.json()),
         loadLibraryStatus(),
     ]);
     view.items = data.items;
+    if (view.genreFacet) renderGenreFacet(mode, data.genre_counts);
 
     libraryEl(mode, 'summary').textContent = `${data.total} ${view.noun}`;
     libraryEl(mode, 'results').innerHTML = data.items.map((it, i) => `
@@ -1389,7 +1523,9 @@ async function searchLibrary(mode, page) {
             <td class="clickable" data-field="artist" title="Ver escuchas a lo largo del tiempo">${escapeHtml(it.artist)}</td>
             <td data-owned-artist="${escapeAttr(it.artist)}" data-owned-album="${escapeAttr(it.album)}">${escapeHtml(it.album)}</td>
             <td>${it.year || ''}</td>
-            <td>${escapeHtml(it.genre || '')}</td>
+            <td>${it.genre_from_artist
+                ? `<span class="hint-approx" title="El disco no trae género: son los del artista (MusicBrainz)">~ ${escapeHtml(it.genre)}</span>`
+                : escapeHtml(it.genre || '')}</td>
             ${view.columns.map(c => `<td>${c.render(it)}</td>`).join('')}
         </tr>
     `).join('');
@@ -1505,8 +1641,20 @@ function renderLibrarySelection() {
     updatePlaylistBar();
 }
 
+// Carpeta de playlists de la pestaña activa ('unheard' en Nunca escuchados).
+let playlistsFolder = null;
+
+function activePlaylistFolder() {
+    const view = LIBRARY_VIEWS[document.querySelector('.tab-btn.active').dataset.tab];
+    return (view && view.playlistFolder) || null;
+}
+
 function updatePlaylistBar() {
     const activeTab = document.querySelector('.tab-btn.active').dataset.tab;
+    if (activePlaylistFolder() !== playlistsFolder) {
+        playlistsFolder = activePlaylistFolder();
+        playlistsLoaded = false;
+    }
     const n = selectedAlbums.size;
     const visible = n > 0 && !!LIBRARY_VIEWS[activeTab];
     document.getElementById('playlist-bar').classList.toggle('visible', visible);
@@ -1521,10 +1669,14 @@ async function loadPlaylists() {
     const current = select.value;
     let items = [];
     try {
-        const r = await fetch('/api/navidrome/playlists');
+        const folder = playlistsFolder;
+        const r = await fetch('/api/navidrome/playlists' + (folder ? '?folder=' + folder : ''));
         const data = await r.json();
         if (!r.ok) throw new Error(data.error);
         items = data.items;
+        const label = document.getElementById('pl_folder');
+        label.hidden = !data.folder;
+        label.textContent = data.folder ? `📁 ${data.folder}:` : '';
     } catch (e) {
         playlistsLoaded = false;  // reintenta en la próxima selección
         setPlaylistStatus('No se pudieron cargar las playlists: ' + e.message, true);
@@ -1546,7 +1698,8 @@ async function addSelectionToPlaylist() {
         const r = await fetch('/api/navidrome/playlist', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ album_ids: [...selectedAlbums.keys()], playlist_id: playlistId, name: playlistId ? '' : name }),
+            body: JSON.stringify({ album_ids: [...selectedAlbums.keys()], playlist_id: playlistId, name: playlistId ? '' : name,
+                                   folder: playlistsFolder }),
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.error);
@@ -1557,7 +1710,8 @@ async function addSelectionToPlaylist() {
         await loadPlaylists();
         document.getElementById('pl_target').value = data.playlist_id;
         renderLibrarySelection();
-        const msg = `${data.added} canciones añadidas a «${data.name}»`;
+        const msg = `${data.added} canciones añadidas a «${data.name}»` + (data.folder ? ` (carpeta ${data.folder})` : '')
+            + (data.warning ? `. ${data.warning}` : '');
         if (failed.length) {
             setPlaylistStatus(`${msg}. Fallaron ${failed.length} álbumes (siguen seleccionados).`, true);
         } else {

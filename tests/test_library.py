@@ -333,7 +333,7 @@ def test_all_albums_failing_creates_no_playlist(client, nd_fake):
     {"album_ids": [1], "name": "X"},
     {"album_ids": ["a1"]},
     {"album_ids": ["a1"], "name": "X", "playlist_id": "p1"},
-    {"album_ids": ["a"] * 201, "name": "X"},
+    {"album_ids": ["a"] * (server.MAX_ALBUMS_PER_ADD + 1), "name": "X"},
 ])
 def test_invalid_requests_are_rejected(client, nd_fake, body):
     assert _post(client, **body).status_code == 400

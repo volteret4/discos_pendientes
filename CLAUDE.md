@@ -196,6 +196,25 @@ filtro «Con temas en Mix» no devuelve nada. El resultado de
 `_unheard_albums()` se cachea en memoria hasta que cambie un sync o el
 mtime de `library.db` (el cruce tarda ~0,7 s).
 
+**Géneros** (`server._add_genres`): el texto del disco (Navidrome: su
+`genre`; qBittorrent: el de trasvase) se parte por `; , / |` y se unifica
+sin distinguir mayúsculas, con la grafía más frecuente. Sin género, hasta 3
+del artista en `lastfm_stats.db` (`artist_genres`, MusicBrainz) con
+`genre_from_artist`. El filtro es por cualquiera de los elegidos;
+`genre_counts` se calcula con el resto de filtros pero sin el de géneros.
+
+**Playlists en carpeta**: el Navidrome de producción es un fork con
+carpetas de playlists por usuario (`getPlaylistFolders`,
+`createPlaylistFolder`, `updatePlaylist` con `folderId`, las mismas que
+`~/Scripts/Musica/playlists/navidrome/sync_mix_playlists.py` de pepecono).
+Desde Nunca escuchados la barra pide `?folder=unheard` (solo lista las
+playlists de esa carpeta) y manda `"folder": "unheard"`: la nueva se archiva
+en `UNHEARD_PLAYLIST_FOLDER`, creándola si falta. Si el servidor no tiene
+carpetas la playlist se crea igual y se avisa. Los discos solo de
+qBittorrent no tienen id de Navidrome y no se pueden seleccionar;
+`?ids_only=1` de `/api/unheard` da los ids de todo el filtro (máximo
+`MAX_ALBUMS_PER_ADD` = 500 por envío).
+
 Un título de pista igual a otra canción ya escuchada del mismo artista
 cuenta como escuchada aunque sea de otro disco: el error va hacia no
 mostrar el disco, no hacia mostrar uno oído.

@@ -7,7 +7,8 @@ lanzamientos ("discos", ver radicale_writer.py) marcando en Radicale
 (icono + fecha) lo que ya esté descargado, esté o no en la lista de
 pendientes. Y cruza el catálogo local con los scrobbles de Last.fm para
 cachear la "primera escucha" de cada álbum (ver listens.py). Y lo mismo
-con la biblioteca de Navidrome para las pestañas Sin escuchas/Escuchados.
+con la biblioteca de Navidrome para las pestañas Sin escuchas/Escuchados,
+y con los discos de qBittorrent para la de Nunca escuchados.
 
 Uso:
     python3 sync.py --all               # backfill completo (ignora el caché de edad)
@@ -16,15 +17,21 @@ Uso:
     python3 sync.py --release-calendar  # fuerza una pasada completa del calendario de lanzamientos
 """
 import argparse
+import os
+import posixpath
 from datetime import datetime, timedelta, timezone
 
 import navidrome_client
 import radicale_client
 import radicale_writer
 from airsonic_client import search_airsonic
-from db import get_conn, get_lastfm_conn, get_musica_local_conn
+import qbittorrent_client
+from db import get_conn, get_lastfm_conn, get_musica_local_conn, get_trasvase_conn
 from enrich import get_or_fetch_enrichment
-from listens import compute_album_first_listens, compute_artist_first_listens, compute_library_rows, load_listen_index
+from listens import (
+    compute_album_first_listens, compute_artist_first_listens, compute_library_rows, load_listen_index, match_album,
+    torrent_album_songs,
+)
 from qbittorrent_client import get_torrents, search_qbittorrent
 
 STALE_HOURS = 24
@@ -254,6 +261,74 @@ def _sync_library_safe() -> None:
         print(f"library: aviso, no se pudo sincronizar ({e})")
 
 
+# Raíz de la colección 2 dentro de music.db de trasvase (su config.py).
+TRASVASE_COLLECTION_2 = os.environ.get("TRASVASE_COLLECTION_2", "/mnt/music/coleccion2")
+
+
+def sync_torrents() -> int:
+    """Reemplaza torrent_albums: cada disco de la colección 2 de trasvase
+    (la carpeta de qBittorrent, con artista/álbum de las etiquetas), con la
+    fecha de su torrent y las pistas según los nombres de fichero. Igual
+    que sync_library, todo se lee antes de tocar la tabla."""
+    tconn = get_trasvase_conn()
+    try:
+        albums = tconn.execute(
+            """
+            SELECT a.id, ar.name AS artist, a.title AS album, a.year, a.genre, a.path
+            FROM albums a JOIN artists ar ON ar.id = a.artist_id
+            WHERE a.collection = 2
+            """
+        ).fetchall()
+    finally:
+        tconn.close()
+    if not albums:
+        raise RuntimeError("trasvase no tiene discos de la colección 2; se conservan los datos anteriores")
+    index = qbittorrent_client.torrent_file_index()
+
+    lastfm_conn = get_lastfm_conn()
+    try:
+        listen_index = load_listen_index(lastfm_conn)
+    finally:
+        lastfm_conn.close()
+
+    now = _now()
+    rows = []
+    for a in albums:
+        rel = posixpath.relpath(a["path"], TRASVASE_COLLECTION_2)
+        songs = torrent_album_songs({"name": a["album"], "artist": a["artist"]}, index["files"].get(rel, []))
+        added = qbittorrent_client.added_for(index, rel)
+        rows.append({
+            "id": a["id"], "artist": a["artist"], "album": a["album"], "year": a["year"], "genre": a["genre"],
+            "path": rel, "song_count": len(songs), "synced_at": now,
+            "added": datetime.fromtimestamp(added, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if added else None,
+            **match_album({"name": a["album"], "artist": a["artist"]}, songs, listen_index),
+        })
+
+    conn = get_conn()
+    with conn:
+        conn.execute("DELETE FROM torrent_albums")
+        conn.executemany(
+            """
+            INSERT INTO torrent_albums (id, artist, album, year, genre, path, added, song_count, tracks_heard,
+                                        match_kind, first_ts, last_ts, plays, synced_at)
+            VALUES (:id, :artist, :album, :year, :genre, :path, :added, :song_count, :tracks_heard,
+                    :match_kind, :first_ts, :last_ts, :plays, :synced_at)
+            """,
+            rows,
+        )
+    conn.close()
+    unheard = sum(1 for r in rows if not r["match_kind"] and not r["tracks_heard"])
+    print(f"torrents: {len(rows)} discos, {unheard} sin ninguna pista escuchada")
+    return len(rows)
+
+
+def _sync_torrents_safe() -> None:
+    try:
+        sync_torrents()
+    except Exception as e:  # qBittorrent caído o trasvase sin montar: no tumba el resto
+        print(f"torrents: aviso, no se pudo sincronizar ({type(e).__name__}: {e})")
+
+
 def sync_all() -> None:
     sync_tasks()
     sync_downloaded_status(stale_only=False)
@@ -262,6 +337,7 @@ def sync_all() -> None:
     sync_album_first_listens()
     sync_artist_first_listens()
     _sync_library_safe()
+    _sync_torrents_safe()
     print("Hecho.")
 
 
@@ -377,3 +453,4 @@ if __name__ == "__main__":
         sync_album_first_listens()
         sync_artist_first_listens()
         _sync_library_safe()
+        _sync_torrents_safe()

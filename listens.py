@@ -4,6 +4,8 @@ esquema ya documentado en services/discos_olvidados/staleness.py) para
 calcular, por álbum, cuándo se escuchó por primera vez, y para un
 artista dado, su serie temporal de escuchas mes a mes desde la primera.
 """
+import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 
@@ -192,7 +194,8 @@ def match_album(album: dict, songs: list[dict], index: dict) -> dict:
     for s in songs:
         artists = _artist_keys(s)
         album_keys |= {(a, listen_key(s.get("album"))) for a in artists}
-        track_keys[s["id"]] = {(a, listen_key(s.get("title"))) for a in artists}
+        titles = s.get("titles") or [s.get("title")]
+        track_keys[s["id"]] = {(a, listen_key(t)) for a in artists for t in titles if t}
 
     def aggregate(entries):
         return min(e[0] for e in entries), max(e[1] for e in entries), sum(e[2] for e in entries)
@@ -228,3 +231,39 @@ def compute_library_rows(albums: list[dict], songs: list[dict], index: dict) -> 
             **match_album(a, album_songs, index),
         })
     return rows
+
+
+# ── Discos de qBittorrent: pistas a partir de los nombres de fichero ─────
+
+AUDIO_EXTENSIONS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aiff", ".aif", ".ape", ".wv", ".dsf", ".dff", ".wma", ".alac"}
+
+# "01 - ", "1-01. ", "101 ", "A1 ", "CD2 03_": número de disco/pista y separador.
+_TRACK_PREFIX = re.compile(r"^\s*(?:(?:cd|disc|disco)\s*\d+\s*[-_.]?\s*)?[a-d]?\d{1,3}(?:[-.]\d{1,3})?(?:\s*[-_.)]\s*|\s+)", re.I)
+
+
+def titles_from_filename(filename: str) -> tuple[list[str], str | None]:
+    """("01 - Artista - Título.flac") -> (["Artista - Título", "Título"], "Artista").
+
+    qBittorrent no da etiquetas, solo nombres de fichero, así que se
+    prueban el título entero y, si lleva " - ", lo de después con el
+    artista de delante (recopilatorios con "Artista - Título")."""
+    stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("_", " ").strip()
+    title = _TRACK_PREFIX.sub("", stem, count=1).strip() or stem
+    if " - " not in title:
+        return [title], None
+    artist, rest = title.split(" - ", 1)
+    return [title, rest.strip()], artist.strip()
+
+
+def torrent_album_songs(album: dict, files: list[str]) -> list[dict]:
+    """Canciones con la forma de las de Navidrome que espera match_album."""
+    songs = []
+    for f in files:
+        if os.path.splitext(f)[1].lower() not in AUDIO_EXTENSIONS:
+            continue
+        titles, extra_artist = titles_from_filename(f)
+        songs.append({
+            "id": f, "title": titles[0], "titles": titles, "album": album["name"], "artist": album["artist"],
+            "artists": [{"name": extra_artist}] if extra_artist else [],
+        })
+    return songs

@@ -10,7 +10,7 @@ import staleness
 import sync
 from db import get_conn, get_lastfm_conn, get_musica_local_conn
 from enrich import get_or_fetch_enrichment
-from listens import artist_timeline
+from listens import artist_timeline, listen_key
 from normalize import normalize
 
 app = Flask(__name__)
@@ -469,12 +469,19 @@ _library_sync_error = None
 def _sync_library_tracked():
     global _library_sync_error
     _library_sync_error = None
+    errors = []
     try:
         sync.sync_library()
     except Exception as e:
         # Mensaje genérico salvo NavidromeError, que ya es seguro de mostrar.
-        _library_sync_error = str(e) if isinstance(e, navidrome_client.NavidromeError) else "Error inesperado al sincronizar (ver logs)"
+        errors.append(str(e) if isinstance(e, navidrome_client.NavidromeError) else "Error inesperado al sincronizar Navidrome (ver logs)")
         app.logger.exception("sync_library")
+    try:
+        sync.sync_torrents()
+    except Exception:
+        errors.append("No se pudieron leer los discos de qBittorrent (ver logs)")
+        app.logger.exception("sync_torrents")
+    _library_sync_error = "; ".join(errors) or None
 
 
 @app.route("/api/library")
@@ -519,12 +526,120 @@ def api_library_status():
     row = conn.execute(
         "SELECT MAX(synced_at) AS synced_at, COUNT(*) AS total, COUNT(match_kind) AS heard FROM library_albums"
     ).fetchone()
+    trow = conn.execute("SELECT MAX(synced_at) AS synced_at, COUNT(*) AS total FROM torrent_albums").fetchone()
     conn.close()
     return jsonify({
         "configured": navidrome_client.is_configured(), "user": navidrome_client.username(),
         "synced_at": row["synced_at"], "total": row["total"], "heard": row["heard"],
+        "torrents_synced_at": trow["synced_at"], "torrents_total": trow["total"],
         "running": _sync_lock.locked(), "error": _library_sync_error,
     })
+
+
+# ── Nunca escuchados: Navidrome + qBittorrent sin una sola pista con scrobble ──
+
+UNHEARD_SOURCES = {
+    "all": lambda s: True,
+    "navidrome": lambda s: "navidrome" in s,
+    "qbittorrent": lambda s: "qbittorrent" in s,
+    "only_navidrome": lambda s: s == {"navidrome"},
+    "only_qbittorrent": lambda s: s == {"qbittorrent"},
+}
+# None al final en los dos sentidos: (es_none, valor).
+UNHEARD_SORT_KEYS = {
+    "added": lambda it: it["added"],
+    "artist": lambda it: it["artist"].casefold(),
+    "album": lambda it: it["album"].casefold(),
+    "year": lambda it: it["year"],
+    "genre": lambda it: (it["genre"] or "").casefold() or None,
+    "song_count": lambda it: it["song_count"],
+}
+
+
+def _unheard_albums() -> list[dict]:
+    """Discos de Navidrome y de la carpeta de qBittorrent juntados por
+    artista+álbum (listen_key). Un grupo sale solo si NINGUNA de sus copias
+    tiene scrobbles, ni con el tag del álbum ni de una sola pista: más
+    estricto que la pestaña Sin escuchas, que admite pistas sueltas."""
+    conn = get_conn()
+    nav = conn.execute(
+        "SELECT id, artist, album, year, genre, created AS added, song_count, tracks_heard, match_kind FROM library_albums"
+    ).fetchall()
+    tor = conn.execute(
+        "SELECT id, artist, album, year, genre, added, path, song_count, tracks_heard, match_kind FROM torrent_albums"
+    ).fetchall()
+    conn.close()
+
+    groups = {}
+    for source, rows in (("navidrome", nav), ("qbittorrent", tor)):
+        for r in rows:
+            key = (listen_key(r["artist"]), listen_key(r["album"]))
+            g = groups.setdefault(key, {
+                "id": None, "artist": r["artist"], "album": r["album"], "year": r["year"], "genre": r["genre"],
+                "added": None, "song_count": 0, "sources": set(), "paths": [], "heard": False,
+            })
+            g["sources"].add(source)
+            g["heard"] = g["heard"] or bool(r["match_kind"]) or r["tracks_heard"] > 0
+            if r["added"] and (g["added"] is None or r["added"] < g["added"]):
+                g["added"] = r["added"]
+            g["song_count"] = max(g["song_count"], r["song_count"] or 0)
+            g["year"] = g["year"] or r["year"]
+            g["genre"] = g["genre"] or r["genre"]
+            if source == "navidrome":
+                g["id"] = g["id"] or r["id"]  # el id de Navidrome, para playlists
+            else:
+                g["paths"].append(r["path"])
+    return [g for g in groups.values() if not g["heard"]]
+
+
+@app.route("/api/unheard")
+def api_unheard():
+    page = max(1, _int_or(request.args.get("page"), 1))
+    per_page = min(200, max(1, _int_or(request.args.get("per_page"), PER_PAGE)))
+    source_ok = UNHEARD_SOURCES.get(request.args.get("source"), UNHEARD_SOURCES["all"])
+    text = {arg: request.args.get(arg, "").strip().casefold() for arg in ("artist", "album", "genre")}
+    year_from = _int_or(request.args.get("year_from"), None)
+    year_to = _int_or(request.args.get("year_to"), None)
+
+    def keep(it):
+        if not source_ok(it["sources"]):
+            return False
+        if any(v and v not in (it[k] or "").casefold() for k, v in text.items()):
+            return False
+        if year_from is not None and (it["year"] is None or it["year"] < year_from):
+            return False
+        return year_to is None or (it["year"] is not None and it["year"] <= year_to)
+
+    items = [it for it in _unheard_albums() if keep(it)]
+    sort = request.args.get("sort") if request.args.get("sort") in UNHEARD_SORT_KEYS else "added"
+    desc = request.args.get("dir", "desc") == "desc"
+    items.sort(key=lambda it: (it["artist"].casefold(), it["album"].casefold()))
+    present = [it for it in items if UNHEARD_SORT_KEYS[sort](it) is not None]
+    missing = [it for it in items if UNHEARD_SORT_KEYS[sort](it) is None]
+    present.sort(key=UNHEARD_SORT_KEYS[sort], reverse=desc)
+    items = present + missing
+
+    chunk = items[(page - 1) * per_page: page * per_page]
+    for it in chunk:
+        it["sources"] = sorted(it["sources"])
+        del it["heard"]
+    return jsonify({"total": len(items), "page": page, "per_page": per_page, "items": chunk})
+
+
+@app.route("/api/enrichment")
+def api_enrichment():
+    """Como /api/library/<id>/enrichment, por artista y álbum: para los
+    discos que solo están en qBittorrent y no tienen id de Navidrome."""
+    artist, album = request.args.get("artist", "").strip(), request.args.get("album", "").strip()
+    if not artist or not album:
+        return jsonify({"error": "faltan artista y álbum"}), 400
+    conn = get_conn()
+    try:
+        return jsonify(get_or_fetch_enrichment(conn, artist, album))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
 
 
 @app.route("/api/library/sync", methods=["POST"])
@@ -705,6 +820,7 @@ body.has-playlist-bar { padding-bottom: 90px; }
     <button class="tab-btn" data-tab="artistas" onclick="switchTab('artistas')">Artistas</button>
     <button class="tab-btn" data-tab="sin-escuchas" onclick="switchTab('sin-escuchas')">Sin escuchas</button>
     <button class="tab-btn" data-tab="escuchados" onclick="switchTab('escuchados')">Escuchados</button>
+    <button class="tab-btn" data-tab="nunca" onclick="switchTab('nunca')" title="Discos de Navidrome o qBittorrent sin ni una sola pista en los scrobbles">Nunca escuchados</button>
 </div>
 
 <div id="tab-pendientes" class="tab-panel active">
@@ -804,6 +920,7 @@ body.has-playlist-bar { padding-bottom: 90px; }
 
 <div id="tab-sin-escuchas" class="tab-panel"></div>
 <div id="tab-escuchados" class="tab-panel"></div>
+<div id="tab-nunca" class="tab-panel"></div>
 
 <div id="playlist-bar">
     <span id="pl_count"></span>
@@ -1133,7 +1250,21 @@ const LIBRARY_VIEWS = {
             { key: 'plays', label: 'Scrobbles', render: it => it.plays.toLocaleString('es-ES') },
         ],
     },
+    'nunca': {
+        endpoint: '/api/unheard', sortKey: 'added', sortDir: 'desc', page: 1, items: [], loaded: false,
+        search: searchNunca,
+        noun: 'discos sin ni una pista escuchada',
+        sources: [['all', 'Todas'], ['navidrome', 'En Navidrome'], ['qbittorrent', 'En qBittorrent'],
+                  ['only_navidrome', 'Solo en Navidrome'], ['only_qbittorrent', 'Solo en qBittorrent']],
+        columns: [
+            { key: 'added', label: 'Añadido', title: 'Navidrome: fecha de alta en la biblioteca; qBittorrent: fecha en que se añadió el torrent. Si está en los dos, la más antigua',
+              render: it => it.added ? new Date(it.added).toLocaleDateString('es-ES') : '—' },
+            { key: 'sources', label: 'Fuente', sortable: false, render: it => it.sources.map(s => SOURCE_LABELS[s]).join(' + ') },
+            { key: 'song_count', label: 'Pistas', title: 'En qBittorrent, ficheros de audio de la carpeta', render: it => it.song_count || '—' },
+        ],
+    },
 };
+const SOURCE_LABELS = { navidrome: 'Navidrome', qbittorrent: 'qBittorrent' };
 
 const LIBRARY_BASE_COLUMNS = [
     { key: 'artist', label: 'Artista' }, { key: 'album', label: 'Álbum' },
@@ -1144,6 +1275,7 @@ const LIBRARY_ASC_FIRST = new Set(['artist', 'album', 'genre']);
 // Nombres globales: renderPagination() los invoca por fn.name.
 function searchSinEscuchas(page) { return searchLibrary('sin-escuchas', page); }
 function searchEscuchados(page) { return searchLibrary('escuchados', page); }
+function searchNunca(page) { return searchLibrary('nunca', page); }
 
 function libraryEl(mode, suffix) {
     return document.getElementById(`lib-${mode}-${suffix}`);
@@ -1151,7 +1283,9 @@ function libraryEl(mode, suffix) {
 
 function buildLibraryPanel(mode) {
     const view = LIBRARY_VIEWS[mode];
-    const th = c => `<th class="sortable" data-sort="${c.key}"${c.title ? ` title="${escapeAttr(c.title)}"` : ''}>${c.label}<span class="sort-arrow"></span></th>`;
+    const th = c => c.sortable === false
+        ? `<th${c.title ? ` title="${escapeAttr(c.title)}"` : ''}>${c.label}</th>`
+        : `<th class="sortable" data-sort="${c.key}"${c.title ? ` title="${escapeAttr(c.title)}"` : ''}>${c.label}<span class="sort-arrow"></span></th>`;
     const field = (name, label, attrs) => `<div><label>${label}</label><input id="lib-${mode}-${name}" ${attrs || 'type="text"'}></div>`;
     const panel = document.getElementById('tab-' + mode);
     panel.innerHTML = `
@@ -1159,10 +1293,11 @@ function buildLibraryPanel(mode) {
             ${field('artist', 'Artista')}${field('album', 'Álbum')}${field('genre', 'Género')}
             ${field('year_from', 'Año desde', 'type="number" placeholder="1990"')}
             ${field('year_to', 'Año hasta', 'type="number" placeholder="2026"')}
+            ${view.sources ? `<div><label>Fuente</label><select id="lib-${mode}-source">${view.sources.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>` : ''}
             <div class="actions">
                 <button data-action="search">Buscar</button>
                 <button class="secondary" data-action="clear">Limpiar</button>
-                <button class="secondary" data-action="sync" title="Vuelve a leer la biblioteca de Navidrome y a cruzarla con Last.fm + ListenBrainz">Actualizar desde Navidrome</button>
+                <button class="secondary" data-action="sync" title="Vuelve a leer la biblioteca de Navidrome y los discos de qBittorrent y a cruzarlos con Last.fm + ListenBrainz">Actualizar</button>
                 <span class="staleness-status library-status"></span>
             </div>
         </div>
@@ -1181,8 +1316,10 @@ function buildLibraryPanel(mode) {
     panel.querySelector('[data-action=sync]').addEventListener('click', syncLibrary);
     panel.querySelector('[data-action=clear]').addEventListener('click', () => {
         panel.querySelectorAll('.filters input').forEach(i => i.value = '');
+        panel.querySelectorAll('.filters select').forEach(sel => sel.selectedIndex = 0);
         view.search(1);
     });
+    panel.querySelectorAll('.filters select').forEach(sel => sel.addEventListener('change', () => view.search(1)));
     panel.querySelectorAll('.filters input').forEach(i => i.addEventListener('keydown', e => {
         if (e.key === 'Enter') view.search(1);
     }));
@@ -1201,13 +1338,15 @@ function buildLibraryPanel(mode) {
 async function searchLibrary(mode, page) {
     const view = LIBRARY_VIEWS[mode];
     view.page = page;
-    const params = new URLSearchParams({ listened: view.listened, page: page, sort: view.sortKey, dir: view.sortDir });
-    ['artist', 'album', 'genre', 'year_from', 'year_to'].forEach(name => {
-        const value = libraryEl(mode, name).value.trim();
+    const params = new URLSearchParams({ page: page, sort: view.sortKey, dir: view.sortDir });
+    if (view.listened) params.set('listened', view.listened);
+    ['artist', 'album', 'genre', 'year_from', 'year_to', 'source'].forEach(name => {
+        const el = libraryEl(mode, name);
+        const value = el ? el.value.trim() : '';
         if (value) params.set(name, value);
     });
     const [data] = await Promise.all([
-        fetch('/api/library?' + params.toString()).then(r => r.json()),
+        fetch((view.endpoint || '/api/library') + '?' + params.toString()).then(r => r.json()),
         loadLibraryStatus(),
     ]);
     view.items = data.items;
@@ -1215,7 +1354,7 @@ async function searchLibrary(mode, page) {
     libraryEl(mode, 'summary').textContent = `${data.total} ${view.noun}`;
     libraryEl(mode, 'results').innerHTML = data.items.map((it, i) => `
         <tr class="row-link" data-idx="${i}">
-            <td class="check-cell"><input type="checkbox" data-idx="${i}"></td>
+            <td class="check-cell"><input type="checkbox" data-idx="${i}"${it.id ? '' : ' disabled title="Solo en qBittorrent: no se puede añadir a una playlist de Navidrome"'}></td>
             <td class="clickable" data-field="artist" title="Ver escuchas a lo largo del tiempo">${escapeHtml(it.artist)}</td>
             <td data-owned-artist="${escapeAttr(it.artist)}" data-owned-album="${escapeAttr(it.album)}">${escapeHtml(it.album)}</td>
             <td>${it.year || ''}</td>
@@ -1245,14 +1384,20 @@ async function searchLibrary(mode, page) {
 
 function openLibraryPanel(item) {
     const body = document.getElementById('panel-body');
+    const sources = item.sources || ['navidrome'];
+    const paths = (item.paths || []).map(p => `<div class="panel-sub" title="Carpeta en qBittorrent">📁 ${escapeHtml(p)}</div>`).join('');
     body.innerHTML = `
         <div class="panel-title">${escapeHtml(item.album)}</div>
         <div class="panel-sub">${escapeHtml(item.artist)}</div>
-        <span class="owned-badge">En Navidrome</span>
+        ${sources.map(s => `<span class="owned-badge">En ${SOURCE_LABELS[s]}</span>`).join(' ')}
+        ${paths}
         <div id="panel-extra"><div class="panel-empty" style="margin-top:16px">Cargando…</div></div>
     `;
     document.getElementById('panel').classList.add('open');
-    fetch(`/api/library/${encodeURIComponent(item.id)}/enrichment`)
+    const url = item.id
+        ? `/api/library/${encodeURIComponent(item.id)}/enrichment`
+        : `/api/enrichment?${new URLSearchParams({ artist: item.artist, album: item.album })}`;
+    fetch(url)
         .then(r => r.json())
         .then(info => { document.getElementById('panel-extra').innerHTML = renderPanelExtra(info); })
         .catch(() => { document.getElementById('panel-extra').innerHTML = '<div class="panel-empty">No se pudo cargar la info.</div>'; });
@@ -1262,10 +1407,11 @@ async function loadLibraryStatus() {
     const st = await (await fetch('/api/library/status')).json();
     let text = '', notice = '';
     if (st.running) text = 'Sincronizando…';
-    else if (st.synced_at) text = `Sincronizado: ${new Date(st.synced_at).toLocaleString('es-ES')} (usuario ${st.user})`;
+    else if (st.synced_at) text = `Sincronizado: ${new Date(st.synced_at).toLocaleString('es-ES')} (usuario ${st.user})`
+        + (st.torrents_synced_at ? ` · qBittorrent: ${new Date(st.torrents_synced_at).toLocaleString('es-ES')}` : ' · qBittorrent: sin leer');
     if (!st.configured) notice = 'Faltan NAVIDROME_USER y NAVIDROME_PASS en el .env del servicio.';
     else if (st.error) notice = 'Última sincronización fallida: ' + st.error;
-    else if (!st.synced_at && !st.running) notice = 'Aún no se ha leído la biblioteca: pulsa «Actualizar desde Navidrome».';
+    else if (!st.synced_at && !st.running) notice = 'Aún no se ha leído la biblioteca: pulsa «Actualizar».';
     document.querySelectorAll('.library-status').forEach(el => el.textContent = text);
     Object.keys(LIBRARY_VIEWS).forEach(mode => {
         const el = libraryEl(mode, 'notice');
@@ -1296,6 +1442,7 @@ const selectedAlbums = new Map();
 let playlistsLoaded = false;
 
 function setSelected(item, on) {
+    if (!item.id) return;  // solo en qBittorrent: sin id de Navidrome
     if (on) selectedAlbums.set(item.id, item);
     else selectedAlbums.delete(item.id);
 }
@@ -1319,8 +1466,9 @@ function renderLibrarySelection() {
             cb.checked = selectedAlbums.has(view.items[parseInt(cb.dataset.idx)].id);
         });
         const all = libraryEl(mode, 'all');
-        const selectedHere = view.items.filter(it => selectedAlbums.has(it.id)).length;
-        all.checked = view.items.length > 0 && selectedHere === view.items.length;
+        const selectable = view.items.filter(it => it.id);
+        const selectedHere = selectable.filter(it => selectedAlbums.has(it.id)).length;
+        all.checked = selectable.length > 0 && selectedHere === selectable.length;
         all.indeterminate = selectedHere > 0 && !all.checked;
     });
     updatePlaylistBar();

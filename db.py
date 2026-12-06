@@ -99,6 +99,26 @@ CREATE TABLE IF NOT EXISTS library_albums (
     synced_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_library_albums_match ON library_albums(match_kind);
+
+-- Discos de la carpeta de qBittorrent (trasvase, colección 2) cruzados con
+-- los scrobbles igual que library_albums; las pistas salen de los nombres
+-- de fichero que da la API de qBittorrent (ver sync.sync_torrents).
+CREATE TABLE IF NOT EXISTS torrent_albums (
+    id           INTEGER PRIMARY KEY,  -- albums.id de trasvase
+    artist       TEXT NOT NULL,
+    album        TEXT NOT NULL,
+    year         INTEGER,
+    genre        TEXT,
+    path         TEXT NOT NULL,
+    added        TEXT,                 -- added_on del torrent, ISO UTC
+    song_count   INTEGER NOT NULL DEFAULT 0,
+    tracks_heard INTEGER NOT NULL DEFAULT 0,
+    match_kind   TEXT,
+    first_ts     INTEGER,
+    last_ts      INTEGER,
+    plays        INTEGER NOT NULL DEFAULT 0,
+    synced_at    TEXT NOT NULL
+);
 """
 
 

@@ -33,6 +33,13 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   `CLAUDE.md` para la tabla de los tres calendarios de Radicale
   involucrados (fácil confundirlos por nombre parecido).
 
+- **Nunca escuchados**: discos de Navidrome y de la carpeta de qBittorrent
+  sin **ni una sola pista** en los scrobbles (Last.fm + ListenBrainz,
+  `lastfm_stats.db`). Filtro por fuente (Navidrome, qBittorrent, solo uno de
+  los dos) y orden por fecha de alta (en qBittorrent, la de añadido del
+  torrent). Los discos de qBittorrent salen de `music.db` de trasvase
+  (colección 2) y sus pistas, de los nombres de fichero que da la API.
+
 ## Variables de entorno
 
 ```bash
@@ -55,6 +62,9 @@ QB_HOST=host.docker.internal  # NO localhost dentro de un contenedor
 QB_PORT=8080
 QB_USER=...
 QB_PASS=...
+QB_DOWNLOADS_PATH=/downloads  # carpeta de descargas tal como la ve qBittorrent
+TRASVASE_DB=/trasvase.db      # music.db de trasvase (colección 2 = carpeta de qBittorrent)
+TRASVASE_COLLECTION_2=/mnt/music/coleccion2  # esa misma carpeta en las rutas de music.db
 LASTFM_API_KEY=...
 DB_PATH=/app/discos_pendientes.db
 MUSICA_LOCAL_DB=/musica_local.sqlite

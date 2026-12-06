@@ -161,6 +161,35 @@ propio usuario, porque Subsonic no deja modificar las ajenas.
 `navidrome_client.py` va siempre por POST con token+salt: las credenciales no
 aparecen en URLs y los errores no arrastran la petición.
 
+## Pestaña Nunca escuchados (Navidrome + qBittorrent)
+
+Más estricta que Sin escuchas: un disco sale solo si no tiene scrobbles con
+su tag ni **una sola** pista escuchada (`match_kind IS NULL AND
+tracks_heard = 0`). `server._unheard_albums()` junta `library_albums` y
+`torrent_albums` por `listen_key(artista, álbum)` y descarta el grupo si
+cualquiera de sus copias tiene escuchas; la fecha es la más antigua de las
+dos y el `id` (para playlists) el de Navidrome. Los discos que solo están en
+qBittorrent no se pueden seleccionar.
+
+`sync.sync_torrents()` llena `torrent_albums`:
+
+- Discos: `music.db` de trasvase, `collection = 2` (artista/álbum de las
+  etiquetas, mejor que el nombre del torrent). Su `path` se pasa a relativo
+  con `TRASVASE_COLLECTION_2`.
+- Fecha y pistas: API de qBittorrent (`qbittorrent_client.torrent_file_index`,
+  ~17 s para ~6.100 torrents). Rutas relativas a `QB_DOWNLOADS_PATH`; la
+  fecha es la del torrent cuya carpeta contiene la del disco (vale para
+  discografías con un disco por subcarpeta).
+- Títulos: del nombre de fichero sin número de pista
+  (`listens.titles_from_filename`); con " - " se prueba también
+  "Artista - Título" (recopilatorios).
+- ~140 carpetas no están en ningún torrent (borrados de qBittorrent): sin
+  fecha ni pistas, solo se cruzan por el tag del álbum.
+
+Un título de pista igual a otra canción ya escuchada del mismo artista
+cuenta como escuchada aunque sea de otro disco: el error va hacia no
+mostrar el disco, no hacia mostrar uno oído.
+
 ## Por qué nunca se toca STATUS de VTODO
 
 `services/dieta_sonora/estadisticas/albums_log/cal_to_estadisticas.py` ya

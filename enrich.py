@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from db import get_musica_local_conn
 from normalize import normalize
+MB_WS = os.environ.get("MB_BASE_URL", "http://127.0.0.1:8800/ws/2")  # mb_proxy (~/gits/pollo/mb_proxy)
 
 LFM_API_KEY = os.environ.get("LASTFM_API_KEY") or None
 CAA = "https://coverartarchive.org/release-group"
@@ -71,7 +72,7 @@ def lfm_get(method: str, params: dict) -> dict:
 
 def mb_search_artist(artist: str) -> dict:
     q = f'artist:"{artist}"'
-    url = "https://musicbrainz.org/ws/2/artist?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
+    url = MB_WS + "/artist?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=12) as r:
@@ -86,7 +87,7 @@ def mb_search_artist(artist: str) -> dict:
 
 def mb_search_release_group(artist: str, album: str) -> dict:
     q = f'artist:"{artist}" AND release:"{album}"'
-    url = "https://musicbrainz.org/ws/2/release-group?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
+    url = MB_WS + "/release-group?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=12) as r:

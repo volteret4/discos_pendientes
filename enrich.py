@@ -75,7 +75,7 @@ def mb_search_artist(artist: str) -> dict:
     url = MB_WS + "/artist?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with urllib.request.urlopen(req, timeout=600) as r:
             data = json.loads(r.read())
         results = data.get("artists", [])
         if results:
@@ -90,7 +90,7 @@ def mb_search_release_group(artist: str, album: str) -> dict:
     url = MB_WS + "/release-group?" + urllib.parse.urlencode({"query": q, "fmt": "json", "limit": "1"})
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with urllib.request.urlopen(req, timeout=600) as r:
             data = json.loads(r.read())
         rgs = data.get("release-groups", [])
         if rgs:

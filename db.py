@@ -119,6 +119,30 @@ CREATE TABLE IF NOT EXISTS torrent_albums (
     plays        INTEGER NOT NULL DEFAULT 0,
     synced_at    TEXT NOT NULL
 );
+
+-- Calendario «Para escuchar» (para_escuchar.py): memoria de lo sugerido, para
+-- no repetir. estado: abierta | hecha (a mano) | escuchada (scrobbles) |
+-- descartada (borrada o cancelada) | retirada (caducó) | mix (entró en Mix).
+CREATE TABLE IF NOT EXISTS sugerencias (
+    uid          TEXT PRIMARY KEY,
+    artista_key  TEXT NOT NULL,
+    album_key    TEXT NOT NULL,
+    modo         TEXT NOT NULL,
+    artista      TEXT NOT NULL,
+    album        TEXT NOT NULL,
+    cancion      TEXT,
+    navidrome_id TEXT,
+    song_count   INTEGER NOT NULL DEFAULT 0,
+    creada       TEXT NOT NULL,
+    estado       TEXT NOT NULL,
+    cerrada      TEXT
+);
+-- Canciones parecidas (AudioMuse a través de Navidrome, ~5 s por consulta).
+CREATE TABLE IF NOT EXISTS parecidas (
+    song_id    TEXT PRIMARY KEY,
+    datos      TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
 """
 
 

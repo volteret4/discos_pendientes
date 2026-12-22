@@ -233,6 +233,30 @@ mostrar el disco, no hacia mostrar uno oído.
 - Repetir un mes solo añade canciones que falten; nunca quita las escuchadas (el avance las necesita).
 - El avance (`/api/no-escuchados/avance`) se cachea 10 min en memoria (`AVANCE_TTL`).
 
+## Calendario «Para escuchar» (para_escuchar.py)
+
+- **Calendario propio** (`SUGGEST_CALENDAR`): lo crea el script y es el único en el que este servicio escribe VTODO
+  y su `STATUS`. Solo toca tareas con la propiedad `X-PARA-ESCUCHAR` (JSON en base64 con las claves del disco); las que se
+  añadan a mano se ignoran. Completar aquí no completa la tarea de discos_pendientes (ver el apartado siguiente).
+- **El calendario manda, la tabla `sugerencias` recuerda.** Con la DB nueva se rellena desde el calendario. Si
+  falta una tarea que estaba abierta es que se borró (`descartada`, para siempre), salvo que no quede ninguna:
+  entonces se ha recreado el calendario y pasan a `retirada`.
+- **Aptos** (`apto`): sin temas en Mix (`mix.MixCounter`, el criterio del icono M) y menos de `MAX_VUELTAS` (1,5)
+  escuchas por pista. Las ediciones de un disco se juntan con `clave_album`; manda la más oída. Sin `library.db`
+  de Mix el script para con código 1. Las elegidas se comprueban además pista a pista (`comprobada`): un tema puede
+  estar en Mix con otro álbum, y los `playCount` de Navidrome van al día (lastfm_stats.db, con un día de retraso).
+  De los discos que solo están en qBittorrent no se saben los títulos: ahí solo vale el cruce por disco.
+- **Sellos** (`Sellos`): etiqueta del disco → trasvase → `label_catalog` de Discogs; ~55 % de los no oídos tienen
+  sello. La afinidad sale de los temas en Mix y las escuchas. Fuera las multinacionales: `MULTIS` o una matriz que
+  lo sea (`parent_label`/`discogs_parent`); `SUGGEST_LABELS` se salta ese filtro.
+- **Parecido sonoro**: `getSimilarSongs` de Navidrome, que en producción responde AudioMuse (no hacen falta sus
+  credenciales). ~5 s por semilla, 12 semillas, en caché 30 días (`parecidas`). Solo se pide si faltan
+  sugerencias de «hilo» o «raro».
+- **Raro** exige cambiar de familia (`familias`: electrónica / rock y pop / soul, jazz y hip hop / mundo), con la
+  taxonomía de generos; si no responde, por las palabras del género.
+- **Variedad** (`elegir`): al azar entre las 40 mejores, con peso nota². Un artista solo sale una vez en todo el
+  calendario; un sello, una vez en su modo; y en «raro», dos como mucho por la misma escucha.
+
 ## Por qué nunca se toca STATUS de VTODO
 
 `services/dieta_sonora/estadisticas/albums_log/cal_to_estadisticas.py` ya

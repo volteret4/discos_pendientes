@@ -254,8 +254,12 @@ mostrar el disco, no hacia mostrar uno oído.
   sugerencias de «hilo» o «raro».
 - **Raro** exige cambiar de familia (`familias`: electrónica / rock y pop / soul, jazz y hip hop / mundo), con la
   taxonomía de generos; si no responde, por las palabras del género.
+- **Dieta** (`modo_dieta`): disco de este año o el pasado (`SUGGEST_RECENT_YEARS`) de un artista favorito que no esté
+  sonando estos días, con todos sus estilos por debajo de `MAX_CUOTA` (20 %) de las escuchas recientes. Los estilos
+  (`_ESTILOS`) son más finos que las familias de «raro»: ambient tras techno ya es variar. El año es el de la etiqueta:
+  las reediciones solo se descartan si el título lo dice. Sin género conocido, no sale.
 - **Variedad** (`elegir`): al azar entre las 40 mejores, con peso nota². Un artista solo sale una vez en todo el
-  calendario; un sello, una vez en su modo; y en «raro», dos como mucho por la misma escucha.
+  calendario; un sello, una vez en su modo; y en «raro» y «dieta», dos como mucho por la misma escucha o estilo.
 
 ## Por qué nunca se toca STATUS de VTODO
 

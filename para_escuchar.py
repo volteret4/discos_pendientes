@@ -51,7 +51,8 @@ MAX_CUOTA = 0.2            # «dieta»: un estilo con más parte que esta de lo 
 SEEDS, SIMILAR_COUNT, SIMILAR_TTL_DAYS = 12, 60, 30
 
 MODOS = {"favorito": ("❤️", "Artista favorito"), "sello": ("🏷️", "Sello favorito"),
-         "hilo": ("🌊", "Sigue el hilo"), "dieta": ("🥗", "Dieta variada"), "raro": ("🎲", "Detallito raro")}
+         "hilo": ("🌊", "Sigue el hilo"), "dieta": ("🥗", "Dieta variada"), "raro": ("🎲", "Detallito raro"),
+         "lista": ("📌", "De tu lista")}  # «lista» no se rellena sola: son los que eliges en la web (elegir.py)
 ORDEN = ("raro", "dieta", "sello", "hilo", "favorito")  # primero los modos con menos candidatos
 
 PROP = "X-PARA-ESCUCHAR"
@@ -644,6 +645,23 @@ def _poner(todo, nombre, valor):
     todo.add(nombre, valor)
 
 
+def url_album(album_id: str | None) -> str | None:
+    base = (os.environ.get("NAVIDROME_WEB_URL") or os.environ.get("NAVIDROME_URL")
+            or os.environ.get("AIRSONIC_URL") or "").rstrip("/")
+    return f"{base}/app/#/album/{album_id}/show" if album_id and base else None
+
+
+def programada(todo) -> str | None:
+    """Para cuándo está programada (su DUE): «AAAA-MM-DD», o con hora en UTC. Vale también si la fecha la pones
+    desde la app de tareas."""
+    if "DUE" not in todo:
+        return None
+    v = todo["DUE"].dt
+    if isinstance(v, datetime):
+        return (v.astimezone(timezone.utc) if v.tzinfo else v).strftime(_FMT)
+    return v.isoformat()
+
+
 def nueva_tarea(s: dict, modo: str, ahora: datetime) -> tuple[str, bytes, dict]:
     d, (icono, titulo) = s["disco"], MODOS[modo]
     uid = "para-escuchar-" + hashlib.sha1(f"{d['clave']}{ahora:{_FMT}}".encode()).hexdigest()[:20]
@@ -669,21 +687,25 @@ def nueva_tarea(s: dict, modo: str, ahora: datetime) -> tuple[str, bytes, dict]:
     todo.add("categories", [titulo])
     todo.add("status", "NEEDS-ACTION")
     todo.add("percent-complete", 0)
-    base = (os.environ.get("NAVIDROME_WEB_URL") or os.environ.get("NAVIDROME_URL")
-            or os.environ.get("AIRSONIC_URL") or "").rstrip("/")
-    if d["id"] and base:
-        todo.add("url", f"{base}/app/#/album/{d['id']}/show")
+    if url_album(d["id"]):
+        todo.add("url", url_album(d["id"]))
     todo.add(PROP, _codificar(datos))
     cal.add_component(todo)
     return uid, cal.to_ical(), datos
 
 
 def completar(item: dict, ahora: datetime) -> None:
+    _poner(item["todo"], "completed", ahora)
+    _poner(item["todo"], "status", "COMPLETED")
+    _poner(item["todo"], "percent-complete", 100)
+    guardar_tarea(item, ahora)
+
+
+def guardar_tarea(item: dict, ahora: datetime) -> None:
+    """Sube la tarea ya cambiada; 412 si alguien la tocó desde que se leyó."""
     t = item["todo"]
-    for campo in ("completed", "last-modified", "dtstamp"):
+    for campo in ("last-modified", "dtstamp"):
         _poner(t, campo, ahora)
-    _poner(t, "status", "COMPLETED")
-    _poner(t, "percent-complete", 100)
     _poner(t, "sequence", int(t.get("SEQUENCE", 0)) + 1)
     _dav("PUT", _url(item["href"]), data=item["cal"].to_ical(),
          headers={"Content-Type": "text/calendar; charset=utf-8", **({"If-Match": item["etag"]} if item["etag"] else {})})
@@ -721,12 +743,13 @@ def escuchada(s, lastfm, canciones_navidrome=None) -> bool:
     return len(oidas) >= max(1, math.ceil((s["song_count"] or 1) * LISTENED_TRACK_RATIO))
 
 
-def _guardar(con, uid, datos, estado, cerrada=None):
+def _guardar(con, uid, datos, estado, cerrada=None, para=None):
     con.execute("""INSERT OR REPLACE INTO sugerencias (uid, artista_key, album_key, modo, artista, album, cancion,
-                   navidrome_id, song_count, creada, estado, cerrada) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   navidrome_id, song_count, creada, estado, cerrada, programada)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (uid, datos["artista_key"], datos["album_key"], datos["modo"], datos["artista"], datos["album"],
                  datos.get("cancion"), datos.get("navidrome_id"), datos.get("song_count") or 0, datos["creada"],
-                 estado, cerrada))
+                 estado, cerrada, para))
     con.commit()
 
 
@@ -767,12 +790,12 @@ def revisar(con, items: dict, no_aptas: set, oida, ahora: datetime, dry_run=Fals
             cerrar(uid, datos, "escuchada", lambda it=it: completar(it, ahora))
         elif (datos["artista_key"], datos["album_key"]) in no_aptas:
             cerrar(uid, datos, "mix", lambda it=it: borrar(it))
-        elif datos["creada"] < antes_de(ROTATE_DAYS) and estado != "IN-PROCESS" and not int(t.get("PERCENT-COMPLETE", 0)):
+        elif max(datos["creada"], programada(t) or "") < antes_de(ROTATE_DAYS) and estado != "IN-PROCESS" and not int(t.get("PERCENT-COMPLETE", 0)):
             cerrar(uid, datos, "retirada", lambda it=it: borrar(it))
         else:
             cuenta["abierta"] += 1
             if not dry_run:
-                _guardar(con, uid, datos, "abierta")
+                _guardar(con, uid, datos, "abierta", para=programada(t))
     return cuenta
 
 
@@ -782,7 +805,8 @@ def historial(con, ahora: datetime) -> tuple[Counter, set, set]:
     modos, artistas, vetadas = Counter(), set(), set()
     for r in con.execute("SELECT * FROM sugerencias"):
         if r["estado"] == "abierta":
-            modos[r["modo"]] += 1
+            if not r["programada"]:  # la que ya tiene día deja su hueco a otra: siempre hay donde escoger
+                modos[r["modo"]] += 1
             artistas |= set(claves_artista(r["artista"])) - _VARIOS
         # Una canción ya oída no veta el disco para siempre: si gustó, el disco puede salir más adelante.
         temporal = r["estado"] == "retirada" or (r["cancion"] and r["estado"] in ("hecha", "escuchada"))

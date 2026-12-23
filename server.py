@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request, render_template_string
 
+import elegir
 import mix
 import navidrome_client
 import staleness
@@ -18,6 +19,7 @@ from listens import artist_timeline, listen_key
 from normalize import normalize
 
 app = Flask(__name__)
+app.register_blueprint(elegir.bp)
 
 PER_PAGE = 50
 
@@ -939,6 +941,7 @@ body.has-playlist-bar { padding-bottom: 90px; }
 <body>
 <h1>Discos Pendientes — tumtumpa</h1>
 <div class="tabs">
+    <a class="tab-btn" href="/elegir" style="text-decoration:none" title="Tres propuestas para decidir qué escuchar, y programarlo">🎧 Elegir</a>
     <button class="tab-btn active" data-tab="pendientes" onclick="switchTab('pendientes')">Pendientes</button>
     <button class="tab-btn" data-tab="catalogo" onclick="switchTab('catalogo')">Catálogo</button>
     <button class="tab-btn" data-tab="artistas" onclick="switchTab('artistas')">Artistas</button>

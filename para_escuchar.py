@@ -7,6 +7,7 @@ Modos (SUGGEST_PER_MODE sugerencias abiertas de cada uno):
   favorito  discos sin oír de los artistas con más escuchas y más temas en Mix
   sello     discos de los sellos favoritos; solo independientes
   hilo      lo parecido a lo escuchado estos días: mismo artista, artistas afines, géneros y sonido (AudioMuse)
+  dieta     discos recientes sin oír de artistas favoritos, de estilos que casi no han sonado estos días
   raro      una canción que pega con lo de estos días pero viene de otro género, o un disco en el que un
             artista se sale de lo suyo hacia lo que estás escuchando
 
@@ -45,11 +46,13 @@ COOLDOWN_DAYS = int(os.environ.get("SUGGEST_COOLDOWN_DAYS", "60"))  # una retira
 KEEP_DONE_DAYS = 30        # las completadas se borran del calendario después (la DB las recuerda)
 MAX_VUELTAS = 1.5          # escuchas / pistas: a partir de aquí el disco cuenta como oído dos veces
 MOOD_DAYS, MOOD_MIN_SCROBBLES, MOOD_MAX_DAYS = 14, 60, 60
+RECENT_YEARS = int(os.environ.get("SUGGEST_RECENT_YEARS", "1"))    # «dieta»: años hacia atrás además del actual
+MAX_CUOTA = 0.2            # «dieta»: un estilo con más parte que esta de lo de estos días ya no es variar
 SEEDS, SIMILAR_COUNT, SIMILAR_TTL_DAYS = 12, 60, 30
 
 MODOS = {"favorito": ("❤️", "Artista favorito"), "sello": ("🏷️", "Sello favorito"),
-         "hilo": ("🌊", "Sigue el hilo"), "raro": ("🎲", "Detallito raro")}
-ORDEN = ("raro", "sello", "hilo", "favorito")  # primero los modos con menos candidatos
+         "hilo": ("🌊", "Sigue el hilo"), "dieta": ("🥗", "Dieta variada"), "raro": ("🎲", "Detallito raro")}
+ORDEN = ("raro", "dieta", "sello", "hilo", "favorito")  # primero los modos con menos candidatos
 
 PROP = "X-PARA-ESCUCHAR"
 _FMT = "%Y-%m-%dT%H:%M:%S"
@@ -211,6 +214,34 @@ def familias(generos, taxonomia: dict) -> set:
     return out
 
 
+# Más fino que las familias: para «dieta», pasar de techno a ambient ya es variar.
+_ESTILOS = {
+    "ambient": ("ambient", "drone", "new age", "neoclassical", "modern classical", "contemporary classical"),
+    "experimental": ("experimental", "avant-garde", "noise", "musique concrete"),
+    "techno": ("techno", "electro", "ebm", "industrial", "trance", "hardcore techno", "gabber"),
+    "house": ("house", "disco", "dance", "balearic", "uk garage"),
+    "breaks y bajos": ("breakbeat", "idm", "dubstep", "drum and bass", "drum n bass", "jungle", "bass", "footwork"),
+    "downtempo": ("downtempo", "trip hop", "trip-hop", "chillout", "chillwave"),
+    "rock": ("rock", "indie", "shoegaze", "grunge", "psychedelic"),
+    "punk y new wave": ("punk", "post-punk", "new wave", "coldwave", "darkwave", "dark wave", "goth", "gothic"),
+    "metal": ("metal", "doom", "sludge"),
+    "pop": ("pop", "synthpop", "electropop"),
+    "folk": ("folk", "country", "americana", "singer-songwriter"),
+    "jazz": ("jazz", "bossa nova", "fusion"),
+    "soul y funk": ("soul", "funk", "r&b", "rnb", "gospel", "blues"),
+    "hip hop": ("hip hop", "hip-hop", "rap", "trap", "grime"),
+    "músicas del mundo": ("world", "africa", "african", "afrobeat", "latin", "flamenco", "reggae", "dub", "cumbia", "salsa"),
+}
+
+
+def estilos(generos, taxonomia: dict) -> set:
+    """Estilos de unos géneros. Manda el nombre del género; su supergénero solo si el nombre no dice nada."""
+    def de(nombre):
+        return {e for e, claves in _ESTILOS.items()
+                if any(re.search(rf"(?<!\w){re.escape(c)}(?!\w)", nombre) for c in claves)}
+    return set().union(*(de(g.casefold()) or de((taxonomia.get(_clave(g)) or "").casefold()) for g in generos))
+
+
 def en_mix_por_sello() -> dict:
     if not os.path.exists(mix.MIXXX_DB):
         return {}
@@ -358,7 +389,7 @@ def cargar_taxonomia() -> dict:
         return {}
 
 
-# ── Los cuatro modos: cada uno devuelve [{disco, nota, motivo, cancion?}] ───
+# ── Los modos: cada uno devuelve [{disco, nota, motivo, cancion?}] ───
 
 def modo_favorito(discos, gusto_artista):
     out = []
@@ -370,6 +401,37 @@ def modo_favorito(discos, gusto_artista):
                       ((escuchas, "escucha", "escuchas"), (temas, "tema en Mix", "temas en Mix")) if n]
             detalle = " y ".join(partes) or "en tu lista de favoritos"
             out.append({"disco": d, "nota": nota * peso(d), "motivo": f"{d['artista']} es de tus favoritos ({detalle})."})
+    return out
+
+
+_REEDICION = re.compile(r"\b(?:remaster\w*|anniversary|aniversario|reissue|reedici[oó]n)\b", re.I)
+
+
+def modo_dieta(discos, gusto_artista, recientes, estilos_de, generos_de, este_anio):
+    """Lo nuevo de los favoritos que equilibra lo de estos días: cuanto menos ha sonado su estilo, más nota."""
+    total, cuota, sonando = 0, Counter(), set()
+    for r in recientes:
+        sonando |= set(claves_artista(r["artista"]))
+        suyos = estilos_de(generos_de(r["artista"]))
+        total += r["w"] if suyos else 0
+        for e in suyos:
+            cuota[e] += r["w"]
+    cuota = Counter({e: w / total for e, w in cuota.items()})
+    dominan = " y ".join(e for e, _ in cuota.most_common(2))
+    nuevos = [d for d in discos if str(d["year"] or "")[:4].isdigit() and not _REEDICION.search(d["album"])
+              and este_anio - RECENT_YEARS <= int(str(d["year"])[:4]) <= este_anio and d["vueltas"] < 0.5
+              and not sonando & set(claves_artista(d["artista"]))]
+    out = []
+    for c in modo_favorito(nuevos, gusto_artista):
+        d = c["disco"]
+        suyos = estilos_de(d["generos"]) or estilos_de(d["generos_artista"])
+        parte = max((cuota[e] for e in suyos), default=1)
+        if parte > MAX_CUOTA:  # o no se sabe de qué estilo es
+            continue
+        grupo = min(suyos, key=lambda e: (cuota[e], e))
+        variar = f" Para variar: {', '.join(sorted(suyos))}; estos días ha sonado sobre todo {dominan}." if dominan else ""
+        out.append({**c, "grupo": grupo, "nota": c["nota"] * (1 - parte / MAX_CUOTA / 2),
+                    "motivo": f"De {str(d['year'])[:4]}. {c['motivo']}{variar}"})
     return out
 
 
@@ -496,7 +558,7 @@ def elegir(candidatas: list[dict], n: int, artistas_usados: set, claves_vetadas:
            vale=lambda c: True) -> list[dict]:
     """Al azar entre las 40 mejores, con más papeletas cuanta más nota: variedad sin perder el criterio.
     Un artista no sale dos veces en todo el calendario, ni un sello dos veces en el modo de sellos, y en «raro»
-    como mucho dos vienen de la misma escucha. vale(c) es la última comprobación, solo de las que salen."""
+    y «dieta» como mucho dos vienen de la misma escucha o estilo. vale(c) es la última comprobación, solo de las que salen."""
     libres = sorted((c for c in candidatas if c["disco"]["clave"] not in claves_vetadas and c["nota"] > 0),
                     key=lambda c: -c["nota"])
     vistas, grupos, elegidas = Counter(), Counter(), []
@@ -799,7 +861,7 @@ def ejecutar(dry_run=False, rng=random, top=0) -> dict:
 
     recientes = lo_reciente(lastfm)
     parecidas = buscar_parecidas(con, semillas(recientes), guardar=not dry_run) if {"hilo", "raro"} & set(faltan) else []
-    mapa = cargar_taxonomia() if "raro" in faltan else {}
+    mapa = cargar_taxonomia() if {"raro", "dieta"} & set(faltan) else {}
 
     def familias_de(generos):
         return familias(generos, mapa)
@@ -832,6 +894,9 @@ def ejecutar(dry_run=False, rng=random, top=0) -> dict:
     def candidatas(modo):
         if modo == "favorito":
             return modo_favorito(aptos, cargar_gustos(lastfm, indice_mix))
+        if modo == "dieta":
+            return modo_dieta(aptos, cargar_gustos(lastfm, indice_mix), recientes, lambda g: estilos(g, mapa), generos_de,
+                              ahora.year)
         if modo == "sello":
             sellos.aprender(discos, en_mix_por_sello())
             return modo_sello(aptos, sellos)

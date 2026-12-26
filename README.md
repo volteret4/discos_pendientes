@@ -57,10 +57,11 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   `GET /api/no-escuchados/avance` da por mes y playlist cuántos discos y canciones tienen ya scrobble y la
   primera canción sin escuchar (lo usa el menú de música de la máquina de juegos).
 
-- **Calendario «Para escuchar»** (`para_escuchar.py`, cada hora): un calendario de tareas en Radicale con 20
+- **Calendario «Para escuchar»** (`para_escuchar.py`, cada hora): un calendario de tareas en Radicale con 25
   sugerencias de discos que ya están en casa, 5 por modo: ❤️ artista favorito, 🏷️ sello favorito (solo
-  independientes), 🌊 sigue el hilo (parecido a lo de estos días: artista, afines, géneros y sonido con AudioMuse)
-  y 🎲 detallito raro (una canción que suena cerca de lo que escuchas pero viene de otro mundo, o un disco en el
+  independientes), 🌊 sigue el hilo (parecido a lo de estos días: artista, afines, géneros y sonido con AudioMuse),
+  🥗 dieta variada (discos de este año o el pasado, sin oír, de artistas favoritos y de estilos que casi no han sonado
+  estos días) y 🎲 detallito raro (una canción que suena cerca de lo que escuchas pero viene de otro mundo, o un disco en el
   que alguien se sale de lo suyo). Cada tarea explica por qué. Nunca sale nada con temas en Mix ni oído dos veces.
   Se completa sola al escuchar la mitad del disco (o la canción); si la completas a mano, tampoco vuelve; si la
   borras o la cancelas, queda descartada; y si pasa 14 días sin tocarla, deja sitio a otra. Probar sin escribir
@@ -98,6 +99,7 @@ SUGGEST_LABELS=Sello A;Sello B       # «Para escuchar»: sellos con prioridad (
 SUGGEST_LABELS_NO=            # sellos que no se sugieren nunca
 SUGGEST_ARTISTS=Artista A;Artista B   # artistas con prioridad
 SUGGEST_PER_MODE=5            # sugerencias abiertas por modo
+SUGGEST_RECENT_YEARS=1        # «Dieta variada»: años hacia atrás además del actual
 SUGGEST_ROTATE_DAYS=14        # días sin tocar una antes de cambiarla
 SUGGEST_COOLDOWN_DAYS=60      # días hasta que una cambiada puede volver
 SUGGEST_CALENDAR=para_escuchar        # se crea solo

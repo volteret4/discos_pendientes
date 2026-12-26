@@ -155,6 +155,62 @@ def test_raro_no_sugiere_canciones_oidas_ni_de_mix():
         assert pe.modo_raro(discos, RECIENTES, p, fam, lambda a: GENEROS.get(a, set()), oidas, en_mix) == []
 
 
+# ── Dieta ───────────────────────────────────────────────────────────────
+
+GUSTO = {"nils frahm": (5.0, 149, 1), "andy stott": (5.0, 90, 0), "regis": (5.0, 60, 0), "burial": (5.0, 80, 2)}
+
+
+def dieta(*discos, recientes=RECIENTES):
+    return pe.modo_dieta(list(discos), GUSTO, recientes, lambda g: pe.estilos(g, {}), lambda a: GENEROS.get(a, set()), 2026)
+
+
+def nuevo(artista="Nils Frahm", album="Day", **kw):
+    return disco(artista, album, **{"year": 2026, "generos": {"ambient"}, "generos_artista": {"ambient"}, **kw})
+
+
+def test_dieta_reciente_de_un_favorito_y_de_otro_estilo():
+    out = dieta(nuevo())
+    assert len(out) == 1 and out[0]["grupo"] == "ambient"
+    assert out[0]["motivo"].startswith("De 2026. Nils Frahm es de tus favoritos (149 escuchas y 1 tema en Mix).")
+    assert "Para variar: ambient; estos días ha sonado sobre todo" in out[0]["motivo"]
+
+
+@pytest.mark.parametrize("d", [
+    nuevo(year=2024), nuevo(year=None), nuevo(year=2027),                  # ni antiguo, ni sin año, ni futuro
+    nuevo(album="Felt (2026 Remaster)"), nuevo(album="Felt - 15th Anniversary Edition"),
+    nuevo("Desconocido"),                                                  # no es favorito
+    nuevo("Regis", generos={"techno"}),                                    # más de lo mismo
+    nuevo(generos=set(), generos_artista=set()),                           # no se sabe qué es
+    nuevo("Andy Stott"),                                                   # ya está sonando estos días
+    nuevo(vueltas=1.0)])                                                   # ya oído
+def test_dieta_descarta(d):
+    assert dieta(d) == []
+
+
+def test_dieta_vale_el_anio_pasado_y_el_estilo_del_artista():
+    assert dieta(nuevo(year="2025-03-01", generos=set()))
+
+
+def test_dieta_sin_escuchas_recientes_no_se_inventa_el_contraste():
+    out = dieta(nuevo(), recientes=[])
+    assert out and "Para variar" not in out[0]["motivo"]
+
+
+def test_dieta_puntua_mas_lo_que_menos_ha_sonado():
+    recientes = [{"artista": "T", "cancion": "x", "ts": 1, "w": 9.0}, {"artista": "A", "cancion": "y", "ts": 1, "w": 1.0}]
+    out = pe.modo_dieta([nuevo(), nuevo("Burial", generos={"jazz"})], GUSTO, recientes, lambda g: pe.estilos(g, {}),
+                        lambda a: {"T": {"techno"}, "A": {"ambient"}}[a], 2026)
+    nota = {s["grupo"]: s["nota"] for s in out}
+    assert nota["jazz"] > nota["ambient"] > 0
+
+
+@pytest.mark.parametrize("generos, mapa, sale", [
+    ({"dub techno"}, {}, {"techno", "músicas del mundo"}), ({"trip hop"}, {}, {"downtempo"}),
+    ({"spiritual jazz"}, {"spiritual jazz": "Rock"}, {"jazz"}), ({"cosas raras"}, {}, set())])
+def test_estilos(generos, mapa, sale):
+    assert pe.estilos(generos, mapa) == sale
+
+
 # ── Elegir ──────────────────────────────────────────────────────────────
 
 def test_elegir_no_repite_artista_sello_ni_vetadas():

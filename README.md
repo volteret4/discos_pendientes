@@ -57,6 +57,15 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   `GET /api/no-escuchados/avance` da por mes y playlist cuántos discos y canciones tienen ya scrobble y la
   primera canción sin escuchar (lo usa el menú de música de la máquina de juegos).
 
+- **Calendario «Para escuchar»** (`para_escuchar.py`, cada hora): un calendario de tareas en Radicale con 20
+  sugerencias de discos que ya están en casa, 5 por modo: ❤️ artista favorito, 🏷️ sello favorito (solo
+  independientes), 🌊 sigue el hilo (parecido a lo de estos días: artista, afines, géneros y sonido con AudioMuse)
+  y 🎲 detallito raro (una canción que suena cerca de lo que escuchas pero viene de otro mundo, o un disco en el
+  que alguien se sale de lo suyo). Cada tarea explica por qué. Nunca sale nada con temas en Mix ni oído dos veces.
+  Se completa sola al escuchar la mitad del disco (o la canción); si la completas a mano, tampoco vuelve; si la
+  borras o la cancelas, queda descartada; y si pasa 14 días sin tocarla, deja sitio a otra. Probar sin escribir
+  nada: `docker compose exec discos-pendientes python3 para_escuchar.py --dry-run --top 20`.
+
 ## Variables de entorno
 
 ```bash
@@ -85,6 +94,14 @@ TRASVASE_COLLECTION_2=/mnt/music/coleccion2  # esa misma carpeta en las rutas de
 MIXXX_DB=/mixxx/library.db  # library.db de mixxx_info (filtro «Mix»; opcional)
 UNHEARD_PLAYLIST_FOLDER=No escuchados  # carpeta de playlists de Nunca escuchados
 GENEROS_URL=http://host.docker.internal:8785  # servicio generos (supergéneros de las playlists mensuales)
+SUGGEST_LABELS=Sello A;Sello B       # «Para escuchar»: sellos con prioridad (además de los que se deducen), con «;»
+SUGGEST_LABELS_NO=            # sellos que no se sugieren nunca
+SUGGEST_ARTISTS=Artista A;Artista B   # artistas con prioridad
+SUGGEST_PER_MODE=5            # sugerencias abiertas por modo
+SUGGEST_ROTATE_DAYS=14        # días sin tocar una antes de cambiarla
+SUGGEST_COOLDOWN_DAYS=60      # días hasta que una cambiada puede volver
+SUGGEST_CALENDAR=para_escuchar        # se crea solo
+NAVIDROME_WEB_URL=            # URL de Navidrome para el enlace de cada tarea (por defecto, NAVIDROME_URL)
 LASTFM_API_KEY=...
 DB_PATH=/app/discos_pendientes.db
 MUSICA_LOCAL_DB=/musica_local.sqlite

@@ -81,7 +81,8 @@ def fetch_calendar_items(cal_name: str) -> list[dict]:
         href_el = resp.find("D:href", ns)
         cal_data = resp.find(".//C:calendar-data", ns)
         if href_el is not None and cal_data is not None and cal_data.text:
-            items.append({"href": href_el.text, "ical_text": cal_data.text})
+            items.append({"href": href_el.text, "ical_text": cal_data.text,
+                          "etag": resp.findtext(".//D:getetag", None, ns)})
     return items
 
 

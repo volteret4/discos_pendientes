@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS sugerencias (
     song_count   INTEGER NOT NULL DEFAULT 0,
     creada       TEXT NOT NULL,
     estado       TEXT NOT NULL,
-    cerrada      TEXT
+    cerrada      TEXT,
+    programada   TEXT
 );
 -- Canciones parecidas (AudioMuse a través de Navidrome, ~5 s por consulta).
 CREATE TABLE IF NOT EXISTS parecidas (
@@ -156,6 +157,10 @@ def init_db(path: str = DB_PATH) -> None:
     # falla en SQLite < 3.35 -- inofensivo dejarla huérfana en ese caso.
     try:
         conn.execute("ALTER TABLE pending_status DROP COLUMN radicale_marked_at")
+    except sqlite3.OperationalError:
+        pass
+    try:  # sugerencias creada antes de poder programarlas
+        conn.execute("ALTER TABLE sugerencias ADD COLUMN programada TEXT")
     except sqlite3.OperationalError:
         pass
     conn.commit()

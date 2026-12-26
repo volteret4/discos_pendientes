@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Elegir disco</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎧</text></svg>">
+<style>
+:root {
+    --bg: #0a0e27; --surface: #16213e; --surface-2: #1f2d4a; --border: #2d3e5f;
+    --text: #b0b8c9; --text-muted: #8a96a6; --accent: #35bf88; --warning: #f39c12; --danger: #e74c3c;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg); color: var(--text); padding: 16px; max-width: 1080px; margin: 0 auto; font-size: 14px; }
+header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+h1 { color: #fff; font-size: 20px; }
+h2 { color: #fff; font-size: 16px; }
+a { color: var(--accent); }
+button, .boton { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); padding: 9px 12px; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+button:disabled { opacity: .5; cursor: default; }
+.principal { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.fila { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.fila > .fila { flex: 1; min-width: 240px; }
+.fila > span { color: var(--text-muted); width: 92px; }
+.chip { padding: 6px 11px; border-radius: 16px; font-weight: 400; }
+.chip[aria-pressed=true] { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+.chip small { opacity: .75; }
+#opciones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 14px 0; }
+.disco { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.caratula { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--surface-2); display: block; }
+.cuerpo { padding: 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.modo { font-size: 12px; color: var(--text-muted); }
+.titulo { color: #fff; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.ficha { font-size: 12px; color: var(--text-muted); }
+.motivo { line-height: 1.45; flex: 1; }
+.botones { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.botones button, .botones .boton { padding: 9px 8px; }
+.programar { display: none; gap: 6px; flex-wrap: wrap; }
+.programar.abierto { display: flex; }
+input { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: inherit; color-scheme: dark; }
+section { margin-top: 26px; }
+.cabecera { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.linea { display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+.linea .dia { width: 92px; flex-shrink: 0; color: var(--text-muted); }
+.linea.hoy .dia { color: var(--accent); font-weight: 600; }
+.linea.pasada .dia { color: var(--warning); }
+.linea.vacia { border-style: dashed; background: none; color: var(--text-muted); }
+.linea img { width: 44px; height: 44px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: var(--surface-2); }
+.linea .que { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.linea .que b { color: #fff; }
+.linea button, .linea .boton { padding: 6px 9px; }
+.vacio { color: var(--text-muted); padding: 24px 0; grid-column: 1 / -1; }
+#aviso { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-2); color: #fff; border: 1px solid var(--accent); border-radius: 8px; padding: 10px 16px; max-width: 92vw; }
+#aviso.error { border-color: var(--danger); }
+#aviso[hidden] { display: none; }
+@media (max-width: 720px) {
+    #opciones { grid-template-columns: 1fr; }
+    #opciones .disco { flex-direction: row; }
+    #opciones .caratula { width: 112px; height: 112px; margin: 12px 0 0 12px; border-radius: 6px; flex-shrink: 0; }
+    .fila > span { width: 100%; }
+    .linea { flex-wrap: wrap; }
+}
+</style>
+</head>
+<body>
+<header><h1>🎧 ¿Qué escucho?</h1><a href="/">Todos los discos</a></header>
+
+<div class="fila"><span>Tengo</span><div class="fila" id="f-minutos" style="margin:0"></div></div>
+<div class="fila"><span>Me apetece</span><div class="fila" id="f-estilo" style="margin:0"></div></div>
+<div class="fila"><span>De dónde</span><div class="fila" id="f-modo" style="margin:0"></div></div>
+
+<div id="opciones" aria-live="polite"><div class="vacio">Cargando…</div></div>
+<div class="fila"><button class="principal" id="otras">Otras tres</button><span id="total" style="width:auto"></span></div>
+
+<section id="s-sonando" hidden><div class="cabecera"><h2>Empezados</h2></div><div id="sonando"></div></section>
+
+<section>
+    <div class="cabecera"><h2>Programados</h2><button id="repartir" title="Un disco para cada día libre de los próximos siete, con los filtros de arriba">Repartir la semana</button></div>
+    <div id="programadas"></div>
+</section>
+<div id="aviso" role="status" hidden></div>
+
+<script>
+const MODOS = {{ modos | tojson }};
+const TIEMPOS = [[0, 'Lo que haga falta'], [30, '30 min'], [45, '45 min'], [60, '1 hora'], [90, 'Hora y media']];
+const $ = id => document.getElementById(id);
+let filtro = { minutos: 0, estilo: '', modo: '' }, datos = null, vistas = [], turno = 0;
+try { filtro = { ...filtro, ...JSON.parse(localStorage.getItem('elegir') || '{}') }; } catch (e) {}
+
+// Todo el texto entra por textContent: los títulos vienen de etiquetas y de Radicale.
+function crea(etiqueta, props = {}, ...hijos) {
+    const e = Object.assign(document.createElement(etiqueta), props);
+    e.append(...hijos.filter(h => h !== null && h !== undefined && h !== ''));
+    return e;
+}
+let quitarAviso;
+function avisar(texto, error) {
+    $('aviso').textContent = texto;
+    $('aviso').classList.toggle('error', !!error);
+    $('aviso').hidden = false;
+    clearTimeout(quitarAviso);
+    quitarAviso = setTimeout(() => { $('aviso').hidden = true; }, error ? 7000 : 3000);
+}
+const dosCifras = n => String(n).padStart(2, '0');
+const isoDia = d => `${d.getFullYear()}-${dosCifras(d.getMonth() + 1)}-${dosCifras(d.getDate())}`;
+function dentroDe(n) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; }
+// Lo programado es «AAAA-MM-DD», o con hora en UTC y sin la Z.
+const conHora = p => p.length > 10;
+const fechaDe = p => conHora(p) ? new Date(p + 'Z') : new Date(p + 'T12:00:00');
+function nombreDia(p) {
+    const d = fechaDe(p), dia = isoDia(d);
+    const nombre = dia === isoDia(dentroDe(0)) ? 'Hoy' : dia === isoDia(dentroDe(1)) ? 'Mañana'
+        : d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+    return conHora(p) ? `${nombre}, ${dosCifras(d.getHours())}:${dosCifras(d.getMinutes())}` : nombre;
+}
+
+async function pedir(url, cuerpo) {
+    const r = await fetch(url, cuerpo && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'No se pudo hacer');
+    return j;
+}
+
+async function cargar(otras) {
+    const mio = ++turno;
+    if (otras && datos) vistas = [...vistas, ...datos.opciones.map(o => o.id)].slice(-60);
+    const q = new URLSearchParams({ ...filtro, fuera: vistas.join(',') });
+    $('otras').disabled = true;
+    try {
+        const d = await pedir('/api/elegir?' + q);
+        if (mio !== turno) return;   // ya se pidió otra cosa
+        datos = d;
+        pintar();
+    } catch (e) {
+        if (mio === turno) { avisar(e.message, true); if (!datos) $('opciones').replaceChildren(crea('div', { className: 'vacio', textContent: e.message })); }
+    } finally {
+        if (mio === turno) $('otras').disabled = false;
+    }
+}
+
+async function hacer(boton, url, cuerpo, dicho) {
+    boton.disabled = true;
+    try {
+        const r = await pedir(url, cuerpo);
+        avisar(typeof dicho === 'function' ? dicho(r) : dicho);
+        await cargar();
+    } catch (e) {
+        avisar(e.message, true);
+    } finally {
+        boton.disabled = false;
+    }
+}
+const estado = (o, accion, dicho) => ev => hacer(ev.currentTarget, '/api/elegir/estado', { id: o.id, accion }, dicho);
+
+function chips(caja, campo, opciones) {
+    $(caja).replaceChildren(...opciones.map(([valor, texto, n]) => {
+        const b = crea('button', { className: 'chip', type: 'button' }, texto, n === undefined ? null : crea('small', { textContent: ' ' + n }));
+        b.setAttribute('aria-pressed', filtro[campo] === valor);
+        b.onclick = () => {
+            filtro[campo] = filtro[campo] === valor ? (campo === 'minutos' ? 0 : '') : valor;
+            localStorage.setItem('elegir', JSON.stringify(filtro));
+            vistas = [];
+            pintarFiltros();
+            cargar();
+        };
+        return b;
+    }));
+}
+function pintarFiltros() {
+    chips('f-minutos', 'minutos', TIEMPOS);
+    if (!datos) return;
+    const estilos = datos.estilos.slice(0, 12);
+    if (filtro.estilo && !estilos.some(e => e[0] === filtro.estilo)) estilos.push([filtro.estilo, 0]);
+    chips('f-estilo', 'estilo', [['', 'Lo que sea'], ...estilos.map(([e, n]) => [e, e, n])]);
+    chips('f-modo', 'modo', [['', 'De todo'], ...Object.entries(MODOS)
+        .filter(([m]) => datos.modos[m] || filtro.modo === m).map(([m, [icono, t]]) => [m, `${icono} ${t}`, datos.modos[m] || 0])]);
+}
+
+function caratula(o, clase) {
+    const img = crea('img', { className: clase || '', alt: '', loading: 'lazy' });
+    img.onerror = () => { img.onerror = null; img.removeAttribute('src'); };
+    if (o.navidrome_id) img.src = '/api/elegir/caratula/' + encodeURIComponent(o.navidrome_id);
+    return img;
+}
+const nombre = o => o.cancion ? `«${o.cancion}»` : o.album;
+
+function formProgramar(o) {
+    const f = crea('div', { className: 'programar' });
+    const dia = crea('input', { type: 'date', value: o.programada ? isoDia(fechaDe(o.programada)) : isoDia(dentroDe(0)), min: isoDia(dentroDe(0)) });
+    const hora = crea('input', { type: 'time' });
+    dia.setAttribute('aria-label', 'Día');
+    hora.setAttribute('aria-label', 'Hora (opcional)');
+    if (o.programada && conHora(o.programada)) { const d = fechaDe(o.programada); hora.value = `${dosCifras(d.getHours())}:${dosCifras(d.getMinutes())}`; }
+    const ok = crea('button', { className: 'principal', type: 'button', textContent: 'Guardar' });
+    ok.onclick = () => {
+        if (!dia.value) return avisar('Falta el día', true);
+        const cuando = hora.value ? new Date(`${dia.value}T${hora.value}`).toISOString().replace('Z', '+00:00') : dia.value;
+        hacer(ok, '/api/elegir/programar', { id: o.id, cuando }, 'Programado');
+    };
+    f.append(dia, hora, ok);
+    return f;
+}
+
+function tarjeta(o) {
+    const form = formProgramar(o);
+    const abrir = o.url && /^https?:/.test(o.url)
+        ? crea('a', { className: 'boton principal', href: o.url, target: '_blank', rel: 'noopener', textContent: '▶ Escuchar' }) : null;
+    // Al abrirlo queda como empezado: así no caduca y sale abajo hasta que se oiga medio disco.
+    if (abrir) abrir.onclick = () => {
+        pedir('/api/elegir/estado', { id: o.id, accion: 'empezar' }).then(() => cargar()).catch(e => avisar(e.message, true));
+    };
+    const programar = crea('button', { type: 'button', textContent: '📅 Programar' });
+    programar.onclick = () => form.classList.toggle('abierto');
+    const oido = crea('button', { type: 'button', textContent: '✓', title: 'Ya lo he oído' });
+    oido.onclick = estado(o, 'hecha', 'Marcado como oído');
+    const no = crea('button', { type: 'button', textContent: '✕', title: 'No me interesa: no vuelve a salir' });
+    no.onclick = estado(o, 'descartar', 'Descartado');
+    oido.setAttribute('aria-label', oido.title);
+    no.setAttribute('aria-label', no.title);
+    return crea('article', { className: 'disco' }, caratula(o, 'caratula'), crea('div', { className: 'cuerpo' },
+        crea('div', { className: 'modo', textContent: `${o.icono} ${o.modo_titulo}` }),
+        crea('div', {}, crea('div', { className: 'titulo', textContent: nombre(o) }), crea('div', { textContent: o.artista })),
+        crea('div', { className: 'ficha', textContent: [o.anio, o.cancion ? `del disco ${o.album}` : o.minutos && `${o.minutos} min`,
+            o.navidrome_id ? '' : 'solo en qBittorrent', o.generos.slice(0, 3).join(', ')].filter(Boolean).join(' · ') }),
+        crea('div', { className: 'motivo', textContent: o.motivo }),
+        crea('div', { className: 'botones' }, abrir, programar, oido, no), form));
+}
+
+function linea(o, etiqueta, clase, ...botones) {
+    return crea('div', { className: 'linea ' + clase }, crea('div', { className: 'dia', textContent: etiqueta }), caratula(o),
+        crea('div', { className: 'que' }, crea('b', { textContent: nombre(o) }), ` ${o.artista}`,
+            crea('div', { className: 'ficha', textContent: [o.icono + ' ' + o.modo_titulo, !o.cancion && o.minutos && `${o.minutos} min`].filter(Boolean).join(' · ') })),
+        ...botones);
+}
+function botonAccion(texto, titulo, fn) {
+    const b = crea('button', { type: 'button', textContent: texto, title: titulo, onclick: fn });
+    b.setAttribute('aria-label', titulo);
+    return b;
+}
+const enlace = o => o.url && /^https?:/.test(o.url) ? crea('a', { className: 'boton', href: o.url, target: '_blank', rel: 'noopener', textContent: '▶', title: 'Abrir en Navidrome' }) : null;
+
+function lineaProgramada(o) {
+    const hoy = isoDia(dentroDe(0)), dia = isoDia(fechaDe(o.programada));
+    if (o.estado === 'COMPLETED') return linea(o, nombreDia(o.programada), '', crea('span', { textContent: '✓ oído' }));
+    const form = formProgramar(o);
+    const l = linea(o, nombreDia(o.programada), dia < hoy ? 'pasada' : dia === hoy ? 'hoy' : '', enlace(o),
+        botonAccion('📅', 'Cambiar el día', () => form.classList.toggle('abierto')),
+        botonAccion('✓', 'Ya lo he oído', estado(o, 'hecha', 'Marcado como oído')),
+        botonAccion('✕', 'Quitarle el día', ev => hacer(ev.currentTarget, '/api/elegir/programar', { id: o.id, cuando: null }, 'Sin día: vuelve a las propuestas')),
+        form);
+    l.style.flexWrap = 'wrap';
+    return l;
+}
+function diasLibres() {
+    const con = new Set(datos.programadas.map(o => isoDia(fechaDe(o.programada))));
+    return [...Array(7).keys()].map(n => isoDia(dentroDe(n))).filter(d => !con.has(d));
+}
+
+function pintar() {
+    pintarFiltros();
+    $('opciones').replaceChildren(...(datos.opciones.length ? datos.opciones.map(tarjeta)
+        : [crea('div', { className: 'vacio', textContent: 'Nada cumple todo eso. Quita algún filtro.' })]));
+    $('total').textContent = datos.total === 1 ? '1 disco cumple' : `${datos.total} discos cumplen`;
+    $('s-sonando').hidden = !datos.sonando.length;
+    $('sonando').replaceChildren(...datos.sonando.map(o => linea(o, 'Empezado', 'hoy', enlace(o),
+        botonAccion('✓', 'Ya lo he oído', estado(o, 'hecha', 'Marcado como oído')),
+        botonAccion('↩', 'Dejarlo para otro día', estado(o, 'dejar', 'Vuelve a las propuestas')))));
+    const libres = diasLibres();
+    const filas = [...datos.programadas.map(o => [isoDia(fechaDe(o.programada)), lineaProgramada(o)]),
+        ...libres.map(d => [d, crea('div', { className: 'linea vacia' }, crea('div', { className: 'dia', textContent: nombreDia(d) }), 'Sin disco')])];
+    $('programadas').replaceChildren(...filas.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(f => f[1]));
+    $('repartir').disabled = !libres.length;
+}
+
+$('otras').onclick = () => cargar(true);
+$('repartir').onclick = ev => hacer(ev.currentTarget, '/api/elegir/repartir', { ...filtro, dias: diasLibres() },
+    r => r.faltan ? `${r.puestos} puestos; no hay discos para ${r.faltan} días con esos filtros` : `${r.puestos} discos repartidos`);
+pintarFiltros();
+cargar();
+</script>
+</body>
+</html>

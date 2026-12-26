@@ -67,6 +67,13 @@ artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
   borras o la cancelas, queda descartada; y si pasa 14 días sin tocarla, deja sitio a otra. Probar sin escribir
   nada: `docker compose exec discos-pendientes python3 para_escuchar.py --dry-run --top 20`.
 
+- **Elegir** (`/elegir`): tres propuestas de sitios distintos para decidir el próximo disco. Se filtran por el tiempo que
+  tienes, el estilo que apetece y de dónde salen: el calendario «Para escuchar» o la lista de pendientes (solo lo que
+  está en Navidrome, sin oír y sin temas en Mix). Cada una se puede abrir en Navidrome, programar para un día (con
+  hora o sin ella), marcar como oída o descartar. «Repartir la semana» pone un disco en cada día libre de los
+  próximos siete. Lo programado es la fecha de vencimiento de la tarea en Radicale, así que se ve y se cambia
+  también desde cualquier app de tareas, y se completa solo al escuchar medio disco.
+
 ## Variables de entorno
 
 ```bash

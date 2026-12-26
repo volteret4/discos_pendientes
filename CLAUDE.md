@@ -261,6 +261,21 @@ mostrar el disco, no hacia mostrar uno oído.
 - **Variedad** (`elegir`): al azar entre las 40 mejores, con peso nota². Un artista solo sale una vez en todo el
   calendario; un sello, una vez en su modo; y en «raro» y «dieta», dos como mucho por la misma escucha o estilo.
 
+## Página «Elegir» (elegir.py, templates/elegir.html)
+
+- **Sin datos propios**: lee el calendario «Para escuchar» en directo en cada petición y escribe en él con `If-Match`
+  (si choca, relee y repite una vez). La tabla `sugerencias` la sigue poniendo al día solo `para_escuchar.py`.
+- **Programar = `DUE`** (sin `DTSTART`): fecha sola, o con hora en UTC. El contenedor no sabe la zona horaria, así que
+  «hoy», los días libres y las horas los calcula el navegador.
+- **Lo programado no ocupa hueco** del cupo por modo (`historial`), para que siempre haya donde escoger, y no caduca
+  hasta `ROTATE_DAYS` después de su día (`revisar`). Vale igual si la fecha se pone desde una app de tareas.
+- **Modo `lista`** (📌): un disco de discos_pendientes solo entra en el calendario cuando se programa, empieza o cierra
+  desde aquí (`_crear`). No está en `ORDEN`: el script no lo rellena. La tarea original no se toca.
+- **Escuchar** pone `IN-PROCESS`: no caduca y sale en «Empezados» hasta que se oiga medio disco.
+- **Cachés de proceso** (`_recordar`): duraciones de Navidrome 1 h, biblioteca y pendientes 15 min, taxonomía 24 h.
+  Lo que sale vacío solo se recuerda un minuto.
+- Las canciones sueltas de «raro» pasan cualquier filtro de tiempo, pero «Repartir» no las usa.
+
 ## Por qué nunca se toca STATUS de VTODO
 
 `services/dieta_sonora/estadisticas/albums_log/cal_to_estadisticas.py` ya

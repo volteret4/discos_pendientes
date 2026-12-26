@@ -34,7 +34,7 @@ def username() -> str:
     return _config()[1]
 
 
-def _call(endpoint: str, timeout: int = 60, **params) -> dict:
+def _post(endpoint: str, timeout: int, params: dict) -> requests.Response:
     url, user, password = _config()
     if not all((url, user, password)):
         raise NavidromeError("Navidrome sin configurar: faltan NAVIDROME_USER / NAVIDROME_PASS en el .env")
@@ -46,13 +46,30 @@ def _call(endpoint: str, timeout: int = 60, **params) -> dict:
     try:
         r = requests.post(f"{url}/rest/{endpoint}", data=data, timeout=timeout)
         r.raise_for_status()
-        body = r.json()["subsonic-response"]
-    except (requests.RequestException, ValueError, KeyError) as e:
+        return r
+    except requests.RequestException as e:
         # "from None" y solo el tipo: el texto original podría incluir la petición.
+        raise NavidromeError(f"{endpoint}: sin respuesta válida de Navidrome ({type(e).__name__})") from None
+
+
+def _call(endpoint: str, timeout: int = 60, **params) -> dict:
+    r = _post(endpoint, timeout, params)
+    try:
+        body = r.json()["subsonic-response"]
+    except (ValueError, KeyError) as e:
         raise NavidromeError(f"{endpoint}: sin respuesta válida de Navidrome ({type(e).__name__})") from None
     if body.get("status") != "ok":
         raise NavidromeError(f"{endpoint}: {(body.get('error') or {}).get('message', 'error de Navidrome')}")
     return body
+
+
+def cover(album_id: str, size: int = 400) -> tuple[bytes, str]:
+    """(imagen, tipo). Los errores de Subsonic llegan con 200 y JSON en vez de la imagen."""
+    r = _post("getCoverArt", 30, {"id": f"al-{album_id}", "size": size})
+    tipo = r.headers.get("Content-Type", "")
+    if not tipo.startswith("image/"):
+        raise NavidromeError("getCoverArt: sin carátula")
+    return r.content, tipo
 
 
 def _fetch_pages(fetch_page) -> list[dict]:

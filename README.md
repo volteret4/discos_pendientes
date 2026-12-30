@@ -6,7 +6,9 @@ tareas del calendario "discos pendientes" de Radicale, comprueba si cada
 ese estado, y enriquece cada álbum con info de Last.fm, Wikipedia y de la
 biblioteca propia (`musica_local.sqlite`, la base de music-fuzzy). También
 permite buscar/navegar la colección propia por género, sello, año y
-artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa).
+artista. Parte de [tumtumpa](https://github.com/volteret4/tumtumpa-web).
+
+**[Instalación](#instalación)** · **[Uso](#uso)** · [Documentación](https://volteret4.github.io/docs/proyectos/discos_pendientes/)
 
 ## Cómo funciona
 
@@ -119,6 +121,10 @@ PORT=5000
 
 ## Uso
 
+La web tiene la lista de pendientes, el catálogo de tu colección, los discos nunca escuchados y **Elegir** (`/elegir`), que propone tres discos para ahora. Los datos se actualizan solos cada noche.
+
+Sin Docker, desde la terminal:
+
 ```bash
 pip install -r requirements.txt
 python3 sync.py --all      # backfill completo (tareas + descargas + enriquecimiento + calendario de lanzamientos)
@@ -140,10 +146,10 @@ Fixtures: XML de CalDAV sintético (VTODOs con emoji, sin `DTSTART`, ya
 sintética con el directorio en solo lectura (reproduce el bind-mount
 `:ro` real de Docker).
 
-## Instalación con Docker Compose
+## Instalación
 
 ```bash
-cp .env.example .env
+git clone https://github.com/volteret4/discos_pendientes.git && cd discos_pendientes && cp .env.example .env
 ```
 
 Rellena `.env` (credenciales y carpetas de tu equipo) y arranca:
@@ -151,6 +157,8 @@ Rellena `.env` (credenciales y carpetas de tu equipo) y arranca:
 ```bash
 docker compose up -d --build
 ```
+
+Se abre en <http://localhost:8773>.
 
 Los datos que genera (bases, cachés) se quedan en esta misma carpeta, fuera de git.
 
